@@ -1897,12 +1897,14 @@ document.addEventListener('change', e => { if (e.target?.classList?.contains('ma
    Read-only (drive.readonly). Only people who can already open the school's Drive folder get anything. The folder id lives in
    the private syllabus file (drive.root), never on this page. File names are listed first; only the files a plan needs are
    downloaded, and each is kept on this device so it is fetched once. */
-const GOOGLE_CLIENT_ID = ''; // public OAuth client id, filled in after the one-time Google Cloud setup
+const GOOGLE_CLIENT_ID = '728837168687-6mchheabmq0skv8di8lf8m2fb6tsjbrb.apps.googleusercontent.com'; // public OAuth client id (Lesson Planner project)
 const GD_SCOPE = 'https://www.googleapis.com/auth/drive.readonly', GD_API = 'https://www.googleapis.com/drive/v3/';
 const GDRIVE = { token: '', exp: 0, client: null, gis: null, files: [], sem: '', busy: '', err: '', waiters: [] };
 const DRIVE_ID = new WeakMap(); // a listed (not yet downloaded) Drive file -> { id, size, mod }
 const gdClientId = () => { try { return localStorage.getItem('lp.gclient') || GOOGLE_CLIENT_ID; } catch { return GOOGLE_CLIENT_ID; } };
-const driveRoot = () => pack.drive?.root || '';
+/* test page: the folder id can come from the test link (#root=…), kept on this device only; it is never written into this page */
+try { const m = location.hash.match(/root=([\w-]{10,})/); if (m) { localStorage.setItem('lp.gdroot', m[1]); history.replaceState(null, '', location.pathname); } } catch {}
+const driveRoot = () => { try { return pack.drive?.root || localStorage.getItem('lp.gdroot') || ''; } catch { return pack.drive?.root || ''; } };
 const driveOn = () => !!(gdClientId() && driveRoot());
 const driveSignedBefore = () => { try { return localStorage.getItem('lp.gdrive') === '1'; } catch { return false; } };
 function gisLoad(){
