@@ -1,7 +1,7 @@
 // Lesson Planner offline copy (Lesson Planner by Joseph McLaren). Bump VERSION whenever a cached file changes.
 // Only the page, its libraries and icons are cached. The private syllabus file is picked from the device
 // and kept in IndexedDB; it is never fetched or cached here.
-const VERSION = 'lp-11';
+const VERSION = 'lp-12';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'lesson-planner-180.png', 'lesson-planner-192.png', 'lesson-planner-512.png',
   'libs/jszip.min.js', 'libs/xlsx.full.min.js', 'libs/pdf.min.js', 'libs/pdf.worker.min.js', 'libs/jspdf.umd.min.js', 'libs/html2canvas.min.js', 'libs/pdf-lib.min.js'];
 const CACHE = 'lesson-planner-' + VERSION;
@@ -10,6 +10,7 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Pr
 self.addEventListener('fetch', e => {
   const r = e.request; if (r.method !== 'GET') return;
   const u = new URL(r.url);
+  if (u.origin !== location.origin && !/^fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) return; // Google sign-in and Drive go straight to the network, never saved here
   if (u.pathname.endsWith('.json')) return; // never touch JSON (syllabus files)
   if (r.mode === 'navigate') {
     if (!/\/(index\.html)?$/.test(u.pathname)) return; // only the app's own page is saved (not the test or privacy pages)
