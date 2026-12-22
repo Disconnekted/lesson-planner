@@ -2444,16 +2444,17 @@ function koRule(x){
 
 /* ---------- simple mode: tap a level, a subject and the syllabus day; everything else is filled in ----------
    Semester A and B syllabi are built in (read once from the school's syllabus PDFs), so nothing has to be chosen or read. */
-/* Syllabi are NOT built into this public page. Each teacher loads the private syllabus file
-   (lesson-plan-syllabi.json) once; it is kept on that device only (IndexedDB) and never uploaded. */
+/* The plain syllabi are NOT in this public page. They come locked (syllabi-locked.json, opened once per device
+   with the school password) or from the private lesson-plan-syllabi.json file; either way they are kept on that
+   device (IndexedDB) and never uploaded. */
 const SYL_B = {}, SYL_A = {}, SYL_GR = {};
 const PACK_KIND = 'lesson-plan-builder-syllabi', PACK_DB = 'lpb-pack', PACK_KEY = 'syllabi';
-const pack = { loaded: false, made: '', msg: null };
+const pack = { loaded: false, made: '', msg: null, busy: false, src: '', lockId: '' };
 function packApply(p){
   if (!p || p.kind !== PACK_KIND || !p.A || !p.B || !p.GR) return false;
   for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k];
   Object.assign(SYL_A, p.A); Object.assign(SYL_B, p.B); Object.assign(SYL_GR, p.GR);
-  pack.loaded = true; pack.made = p.made || '';
+  pack.loaded = true; pack.made = p.made || ''; pack.lockId = p.lockId || ''; pack.src = p.lockId ? 'lock' : 'file';
   return true;
 }
 function packDb(){ return new Promise((res, rej) => { const r = indexedDB.open(PACK_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -2469,19 +2470,73 @@ async function packLoadFile(file){
     const p = JSON.parse(await file.text());
     if (!packApply(p)) { pack.msg = ['That isn’t the syllabus file. Choose lesson-plan-syllabi.json.', '계획표 파일이 아닙니다. lesson-plan-syllabi.json을 고르세요.']; return packRefresh(); }
     pack.msg = null;
-    try { await packStore(p); } catch (err) { console.warn(err); pack.msg = ['Syllabi loaded for now, but this browser couldn’t keep them. Load the file again next time.', '계획표를 불러왔지만 이 브라우저에 저장하지 못했습니다. 다음에 다시 불러오세요.']; }
+    try { await packStore(p); await kvPut(LOCK_KEY, null); } catch (err) { console.warn(err); pack.msg = ['Syllabi loaded for now, but this browser couldn’t keep them. Load the file again next time.', '계획표를 불러왔지만 이 브라우저에 저장하지 못했습니다. 다음에 다시 불러오세요.']; }
   } catch { pack.msg = ['That file couldn’t be read. Choose lesson-plan-syllabi.json.', '파일을 읽지 못했습니다. lesson-plan-syllabi.json을 고르세요.']; }
   packRefresh();
 }
-async function packRemove(){ for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k]; pack.loaded = false; pack.made = ''; pack.msg = null; try { await packStore(null); } catch {} packRefresh(); }
-function smPackCard(){
-  const msg = pack.msg ? `<p class="hint" style="margin:4px 0 0">${esc(T(...pack.msg))}</p>` : '';
-  const pick = label => `<label class="btnlike ${pack.loaded ? 'small' : 'primary'}" style="cursor:pointer">${label}<input type="file" id="smPackFile" accept=".json,application/json" hidden></label>`;
-  if (pack.loaded) return `<p class="hint sm-pack" style="margin:0 0 10px" title="${T('Kept on this device only. Load a newer file when the syllabi change.', '이 기기에만 저장됩니다. 계획표가 바뀌면 새 파일을 불러오세요.')}">${T('Syllabus file loaded', '계획표 파일 불러옴')}${pack.made ? ' (' + esc(pack.made) + ')' : ''} · ${pick(T('Replace', '바꾸기'))} · <button type="button" class="small" id="smPackRemove">${T('Remove', '삭제')}</button></p>${msg}`;
-  return `<div class="sm-topia sm-pack" style="margin:0 0 14px"><b>${T('Load the syllabus file (one time on this device)', '계획표 파일 불러오기 (이 기기에서 처음 한 번만)')}</b>` +
-    `<p class="sub" style="margin:4px 0 8px" title="${T('The syllabi are not on this website. Get lesson-plan-syllabi.json from Joseph; it stays on this device and is never uploaded.', '계획표는 이 웹사이트에 없습니다. Joseph에게 lesson-plan-syllabi.json을 받으세요. 이 기기에만 저장되고 업로드되지 않습니다.')}">${T('Then every syllabus Day fills in by itself. Without it you type the lesson.', '그러면 계획표 Day가 자동으로 채워집니다. 없으면 수업 내용을 직접 입력합니다.')}</p>` +
-    `${pick(T('Choose lesson-plan-syllabi.json', 'lesson-plan-syllabi.json 선택'))}${msg}</div>`;
+async function packRemove(){ for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k]; pack.loaded = false; pack.made = ''; pack.lockId = ''; pack.src = ''; pack.msg = null; try { await packStore(null); await kvPut(LOCK_KEY, null); } catch {} packRefresh(); }
+/* Built-in syllabi, locked: syllabi-locked.json on this site is the syllabus file scrambled with AES-256-GCM.
+   The key comes from the school password through PBKDF2-SHA256 (millions of rounds, so guessing is slow).
+   A teacher types the password once per device; the unlocked syllabi and a non-exportable key stay in IndexedDB,
+   so later syllabus updates on the site are picked up without typing it again. */
+const LOCK_KIND = 'lesson-planner-locked', LOCK_FILE = 'syllabi-locked.json', LOCK_HOME = 'https://disconnekted.github.io/lesson-planner/';
+const LOCK_KEY = 'lockKey';
+const b64u8 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+async function kvGet(k){ const db = await packDb(); return new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function kvPut(k, v){ const db = await packDb(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); v == null ? t.objectStore('kv').delete(k) : t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+async function lockFetch(){
+  const urls = /^https?:$/.test(location.protocol) ? [new URL(LOCK_FILE, location.href).href, LOCK_HOME + LOCK_FILE] : [LOCK_HOME + LOCK_FILE];
+  for (const u of urls) { try { const r = await fetch(u, { cache: 'no-cache' }); if (r.ok) { const j = await r.json(); if (j?.kind === LOCK_KIND) return j; } } catch {} }
+  return null;
 }
+async function lockKeyFrom(pw, j){
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64u8(j.salt), iterations: j.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+async function lockOpen(key, j){
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u8(j.iv) }, key, b64u8(j.data)); // throws on a wrong password
+  const txt = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const p = JSON.parse(txt); p.lockId = j.id; return p;
+}
+async function lockUnlock(pw){
+  pw = (pw || '').trim();
+  if (!pw) { pack.msg = ['Type the password first.', '먼저 비밀번호를 입력하세요.']; return packRefresh(); }
+  if (!window.crypto?.subtle || !window.DecompressionStream) { pack.msg = ['This browser can’t unlock the syllabi. Use Chrome or Edge, or load the syllabus file.', '이 브라우저에서는 열 수 없습니다. Chrome이나 Edge를 쓰거나 계획표 파일을 불러오세요.']; return packRefresh(); }
+  pack.busy = true; pack.msg = null; packRefresh();
+  try {
+    const j = await lockFetch();
+    if (!j) { pack.msg = ['Couldn’t reach the syllabi. Check the internet connection and try again.', '계획표에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.']; return; }
+    const key = await lockKeyFrom(pw, j);
+    let p; try { p = await lockOpen(key, j); } catch { pack.msg = ['That password isn’t right. Check it and try again.', '비밀번호가 맞지 않습니다. 확인하고 다시 입력하세요.']; return; }
+    if (!packApply(p)) { pack.msg = ['The syllabi couldn’t be opened. Ask Joseph for help.', '계획표를 열지 못했습니다. Joseph에게 문의하세요.']; return; }
+    pack.src = 'lock';
+    try { await packStore(p); await kvPut(LOCK_KEY, { key, salt: j.salt, iter: j.iter }); }
+    catch (err) { console.warn(err); pack.msg = ['Syllabi unlocked for now, but this browser couldn’t keep them. Type the password again next time.', '계획표를 열었지만 이 브라우저에 저장하지 못했습니다. 다음에 비밀번호를 다시 입력하세요.']; }
+  } finally { pack.busy = false; packRefresh(); }
+}
+/* a device that already unlocked: quietly take a newer locked copy from the site */
+async function lockUpdate(){
+  const k = await kvGet(LOCK_KEY).catch(() => null); if (!k?.key) return;
+  const j = await lockFetch(); if (!j || j.id === pack.lockId) return;
+  if (j.salt !== k.salt || j.iter !== k.iter) return; // new password: the syllabi already here keep working
+  try { const p = await lockOpen(k.key, j); if (packApply(p)) { pack.src = 'lock'; await packStore(p); packRefresh(); } } catch (err) { console.warn('Newer syllabi not opened:', err); }
+}
+packReady.then(() => lockUpdate()).catch(err => console.warn(err));
+
+function smPackCard(){
+  const msg = pack.msg ? `<p class="hint" style="margin:6px 0 0">${esc(T(...pack.msg))}</p>` : '';
+  const pick = (label, cls) => `<label class="btnlike ${cls}" style="cursor:pointer">${label}<input type="file" id="smPackFile" accept=".json,application/json" hidden></label>`;
+  if (pack.loaded) {
+    const lock = pack.src === 'lock';
+    return `<p class="hint sm-pack" style="margin:0 0 10px" title="${lock ? T('Kept on this PC. Syllabus updates on the site come in by themselves.', '이 PC에 저장됩니다. 사이트의 계획표가 바뀌면 자동으로 받아옵니다.') : T('Kept on this device only. Load a newer file when the syllabi change.', '이 기기에만 저장됩니다. 계획표가 바뀌면 새 파일을 불러오세요.')}">${lock ? T('Syllabi unlocked', '계획표 열림') : T('Syllabus file loaded', '계획표 파일 불러옴')}${pack.made ? ' (' + esc(pack.made) + ')' : ''} · <button type="button" class="small" id="smPackRemove">${T('Remove', '삭제')}</button></p>${msg}`;
+  }
+  return `<div class="sm-topia sm-pack" style="margin:0 0 14px"><b>${T('Unlock the syllabi (one time on this PC)', '계획표 열기 (이 PC에서 처음 한 번만)')}</b>` +
+    `<p class="sub" style="margin:4px 0 8px" title="${T('The syllabi are on this site but locked. Ask Joseph for the password. After that every syllabus Day fills in by itself, and syllabus updates come in on their own.', '계획표는 이 사이트에 잠겨 있습니다. 비밀번호는 Joseph에게 받으세요. 그 후 계획표 Day가 자동으로 채워지고 업데이트도 자동으로 받아옵니다.')}">${T('Type the school password. Without it you type the lesson.', '학원 비밀번호를 입력하세요. 없으면 수업 내용을 직접 입력합니다.')}</p>` +
+    `<form id="smLockForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0"><input type="password" id="smLockPw" autocomplete="off" placeholder="${T('Password', '비밀번호')}" aria-label="${T('Password', '비밀번호')}" style="flex:1 1 200px;max-width:280px" ${pack.busy ? 'disabled' : ''}>` +
+    `<button type="submit" class="primary" ${pack.busy ? 'disabled' : ''}>${pack.busy ? T('Unlocking… (a few seconds)', '여는 중… (몇 초)') : T('Unlock', '열기')}</button>` +
+    `${pick(T('or load the syllabus file', '또는 계획표 파일 불러오기'), 'small')}</form>${msg}</div>`;
+}
+document.addEventListener('submit', e => { if (e.target?.id === 'smLockForm') { e.preventDefault(); lockUnlock(document.getElementById('smLockPw')?.value); } });
 document.addEventListener('change', e => { if (e.target?.id === 'smPackFile' && e.target.files[0]) packLoadFile(e.target.files[0]); });
 document.addEventListener('click', e => { if (e.target?.id === 'smPackRemove') packRemove(); });
 const SM_SYLS = [];
