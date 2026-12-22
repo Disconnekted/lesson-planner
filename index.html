@@ -1941,13 +1941,15 @@ document.addEventListener('change', e => { if (e.target?.classList?.contains('ma
    Read-only (drive.readonly). Only people who can already open the school's Drive folder get anything. The folder id lives in
    the private syllabus file (drive.root), never on this page. File names are listed first; only the files a plan needs are
    downloaded, and each is kept on this device so it is fetched once. */
-const GOOGLE_CLIENT_ID = ''; // public OAuth client id, filled in after the one-time Google Cloud setup
+const GOOGLE_CLIENT_ID = '728837168687-6mchheabmq0skv8di8lf8m2fb6tsjbrb.apps.googleusercontent.com'; // public OAuth client id (Lesson Planner project)
 const GD_SCOPE = 'https://www.googleapis.com/auth/drive.readonly', GD_API = 'https://www.googleapis.com/drive/v3/';
 const GDRIVE = { token: '', exp: 0, client: null, gis: null, files: [], sem: '', busy: '', err: '', waiters: [] };
 const DRIVE_ID = new WeakMap(); // a listed (not yet downloaded) Drive file -> { id, size, mod }
 const gdClientId = () => { try { return localStorage.getItem('lp.gclient') || GOOGLE_CLIENT_ID; } catch { return GOOGLE_CLIENT_ID; } };
-const driveRoot = () => pack.drive?.root || '';
-const driveOn = () => !!(gdClientId() && driveRoot());
+/* the folder id comes with the locked syllabi (drive.root); an old test link (#root=…) also works, kept on this device only */
+try { const m = location.hash.match(/root=([\w-]{10,})/); if (m) { localStorage.setItem('lp.gdroot', m[1]); history.replaceState(null, '', location.pathname); } } catch {}
+const driveRoot = () => { try { return pack.drive?.root || localStorage.getItem('lp.gdroot') || ''; } catch { return pack.drive?.root || ''; } };
+const driveOn = () => /^https?:$/.test(location.protocol) && !!(gdClientId() && driveRoot()); // Google sign-in can't run from a file copy
 const driveSignedBefore = () => { try { return localStorage.getItem('lp.gdrive') === '1'; } catch { return false; } };
 function gisLoad(){
   if (!GDRIVE.gis) GDRIVE.gis = loadScript('https://accounts.google.com/gsi/client').then(() => {
@@ -3054,7 +3056,8 @@ function smBookText1(){
   const keys = smSlots(); if (!keys.length) return T('These days list no book pages.', '이 날짜들에는 교재 페이지가 없습니다.');
   const ready = keys.filter(k => state.books[k]?.status === 'ok').length;
   if (ready === keys.length) return T(`All ${keys.length} book${keys.length === 1 ? '' : 's'} ready.`, `교재 ${keys.length}권 모두 준비됨.`);
-  if (!COURSE_SRC.folder.length && driveOn() && !GDRIVE.files.length) return T('Click “Get files from Google Drive” and sign in with the account you use for the course files.', '“구글 드라이브에서 가져오기”를 누르고 교재 파일을 보는 계정으로 로그인하세요.');
+  if (!COURSE_SRC.folder.length && driveOn() && !GDRIVE.files.length) return driveSignedBefore() ? T('Click “Get files from Google Drive” and sign in with the account you use for the course files.', '“구글 드라이브에서 가져오기”를 누르고 교재 파일을 보는 계정으로 로그인하세요.')
+    : T('Click “Get files from Google Drive” and sign in with the account you use for the course files. If Google says it hasn’t verified the app, click Advanced, then “Go to Lesson Planner”.', '“구글 드라이브에서 가져오기”를 누르고 교재 파일을 보는 계정으로 로그인하세요. 구글이 “확인되지 않은 앱”이라고 하면 고급 → “Lesson Planner(으)로 이동”을 누르세요.');
   if (!COURSE_SRC.folder.length && !GDRIVE.files.length) return T(`Choose the “${sm.sem} Course” folder on this computer (Google Drive for desktop, or unzipped). It’s remembered next time. Nothing is uploaded.`, `이 컴퓨터의 “${sm.sem} Course” 폴더(Google Drive for desktop 또는 압축 푼 폴더)를 고르세요. 다음에도 기억합니다. 아무것도 올라가지 않습니다.`);
   return T(`${ready} of ${keys.length} books found. Missing: ${keys.filter(k => state.books[k]?.status !== 'ok').map(k => k.split('|')[1]).join(', ')}.`, `교재 ${keys.length}권 중 ${ready}권 찾음. 없는 교재: ${keys.filter(k => state.books[k]?.status !== 'ok').map(k => k.split('|')[1]).join(', ')}.`);
 }
@@ -3371,6 +3374,9 @@ const TOUR_S = [
   { sel: ['.sm-nav'], prefer: 'top', pad: 8,
     en: ['Next and Download', 'Next moves on. Then pick the subject and the syllabus day (several days for a whole week). On the last step Next becomes Download, and + Add another class adds more classes to the same set.'],
     ko: ['다음과 다운로드', '다음을 누르면 넘어갑니다. 과목과 계획표 Day(한 주 치는 여러 개)를 고르세요. 마지막 단계에서는 다음 버튼이 다운로드로 바뀌고, + 다른 반 추가로 같은 묶음에 반을 더 넣을 수 있습니다.'] },
+  { drive: true,
+    en: ['Book pages and tests from Google Drive', 'On the Download step, tick “Add the book pages and tests for each day”, then click “Get files from Google Drive” and sign in with the Google account you use for the course files. The first time, Google may say it hasn’t verified the app: click Advanced, then “Go to Lesson Planner”, and allow it to see your Drive files. It only reads them. Each book downloads once and is then kept on this PC.'],
+    ko: ['구글 드라이브에서 교재 페이지와 시험지 가져오기', '다운로드 단계에서 “날짜별 교재 페이지와 시험지 함께 넣기”를 체크하고 “구글 드라이브에서 가져오기”를 누른 뒤, 교재 파일을 보는 구글 계정으로 로그인하세요. 처음에는 구글이 “확인되지 않은 앱”이라고 할 수 있습니다. 고급 → “Lesson Planner(으)로 이동”을 누르고 드라이브 파일 보기를 허용하세요. 읽기만 합니다. 교재는 한 번만 내려받고 그다음부터는 이 PC에 저장됩니다.'] },
   { sel: ['#resetBtn'], prefer: 'bottom', pad: 8,
     en: ['Start over', 'On a shared PC, Start over clears the last teacher’s name, classes and plans.'],
     ko: ['새로 시작', '같이 쓰는 PC라면 새로 시작을 눌러 이전 선생님의 이름, 반, 계획서를 지우세요.'] },
@@ -3385,7 +3391,7 @@ let TOURX = TOUR;
 let tourAt = -1;
 const LL = (en, ko) => lang === 'ko' ? ko : en;
 function tourStart(){
-  TOURX = document.body.classList.contains('simple') ? TOUR_S : TOUR;
+  TOURX = document.body.classList.contains('simple') ? TOUR_S.filter(x => !x.drive || driveOn()) : TOUR;
   if (!$('#tour-shade')) document.body.insertAdjacentHTML('beforeend',
     '<div id="tour-shade"></div><div id="tour-ring"></div><div id="tour-tip" role="dialog" aria-live="polite"><span class="tour-arrow"></span><span class="tour-hand"></span><h3></h3><p></p>' +
     '<div class="tour-nav"><span class="tour-count"></span><button type="button" class="tour-skip"></button><button type="button" class="small tour-back"></button><button type="button" class="small tour-next"></button></div></div>');

@@ -10,6 +10,7 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Pr
 self.addEventListener('fetch', e => {
   const r = e.request; if (r.method !== 'GET') return;
   const u = new URL(r.url);
+  if (u.origin !== location.origin && !/^fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) return; // Google sign-in and Drive go straight to the network, never saved here
   if (u.pathname.endsWith('.json')) return; // never touch JSON (syllabus files)
   if (r.mode === 'navigate') {
     if (!/\/(index\.html)?$/.test(u.pathname)) return; // only the app's own page is saved (not the test or privacy pages)
