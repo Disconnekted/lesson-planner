@@ -12,6 +12,7 @@ self.addEventListener('fetch', e => {
   const u = new URL(r.url);
   if (u.pathname.endsWith('.json')) return; // never touch JSON (syllabus files)
   if (r.mode === 'navigate') {
+    if (!/\/(index\.html)?$/.test(u.pathname)) return; // other pages (e.g. a test page) are never saved as the app
     // the page: newest from the network, saved copy when offline
     e.respondWith(fetch(r).then(res => { if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put('index.html', cp)); } return res; })
       .catch(() => caches.match('index.html')));
