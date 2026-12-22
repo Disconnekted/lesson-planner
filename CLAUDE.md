@@ -15,7 +15,7 @@ Plain (unencrypted) syllabi, the syllabus password, books, word tests, answer ke
 ## Product rules
 - iPad first, PC second. Keep taps and typing minimal. Every UI string has a Korean version.
 - Must work standalone, offline and from file:// (no claude.ai-only APIs).
-- Dark mode must stay clean. Never remove a feature John uses.
+- Light mode only (John, 2026-12-22): no dark mode styles. Never remove a feature John uses.
 
 ## Working rules
 - Work on a branch and open a PR; John says when to merge. Small safe fixes can go ahead, bigger changes need his OK first.
