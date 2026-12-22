@@ -1684,7 +1684,8 @@ for (const id of ['incMat', 'incExtra', 'incAK']) {
 const COURSE = { byKey: new Map(), count: 0 };
 const FILE_RE = /^\d\d[A-Z]?\.\s*([A-Z]{1,2}\d?[A-Z]?)_([A-Za-z&]+)_(.+?)\.([A-Za-z0-9]+)$/;
 const AUDIO = /^(mp3|wav|m4a|wma|ogg|aac)$/i;
-function courseKey(code, abbr){ return code.toUpperCase().replace(/^([A-Z]\d)B$/, '$1') + '_' + abbr.toUpperCase().replace(/&/g, ''); }
+/* the semester letter is dropped (E3A, E3B and E3AB all give E3), and grammar files use G where syllabi say GR */
+function courseKey(code, abbr){ return code.toUpperCase().replace(/^([A-Z]{1,2}\d?)(AB|A|B)$/, '$1') + '_' + abbr.toUpperCase().replace(/&/g, '').replace(/^GR$/, 'G'); }
 function indexCourse(list){
   const files = [...list].filter(f => !f.name.startsWith('.') && !/^~\$/.test(f.name)), byDir = new Map(), seen = new Set();
   const dirOf = f => (f.webkitRelativePath || f.name).split('/').slice(0, -1).join('/');
@@ -1703,7 +1704,7 @@ function indexCourse(list){
   }
 }
 function sylCourseKey(s){
-  const m = (s?.name || '').match(/([A-Z]{1,2}\d?[A-Z]?)_([A-Za-z&]+)_syl/i); if (m) return courseKey(m[1], m[2]);
+  const m = (s?.name || '').match(/(?:^|[^A-Za-z0-9])([A-Z]{1,2}\d?(?:AB|[A-Z])?)_([A-Za-z&]+)_syl/i); if (m) return courseKey(m[1], m[2]);
   const a = subjectAbbrs(s?.subject || s?.course || '')[0]; return s?.code && a ? courseKey(s.code, a) : '';
 }
 function courseFiles(s){ return COURSE.byKey.get(sylCourseKey(s)) || []; }
@@ -1860,7 +1861,7 @@ function dayExtras(f, s){
     if ((m = L.match(/^Unit\s*0?(\d+)$/i))) { if (lessonUnits.some(u => parseInt(u, 10) === +m[1])) pick = {}; }
     else if ((m = L.match(/^CLIL\s*(\d+)/i))) { if (new RegExp(`CLIL\\s*${m[1]}(?!\\d)`, 'i').test(text)) pick = {}; }
     else if ((m = L.match(/^Review\s*(IV|I{1,3}|[1-4])$/i))) { if (hasWords(text, 'Review ' + m[1])) pick = {}; }
-    else if (/^Voca Test(_AK)?$/i.test(L)) { if (vocaUnits.length) pick = { units: vocaUnits }; }
+    else if (/^Voca Test(_V\d+)?(_AK)?$/i.test(L)) { if (vocaUnits.length) pick = { units: vocaUnits }; }
     else if (/^Voca List$/i.test(L)) { if (lessonUnits.length) pick = { units: lessonUnits }; }
     else if (/^Answer\s*Key/i.test(L)) { if (lessonUnits.length) pick = { units: lessonUnits }; }
     else if ((m = L.match(/^Monthly Test\s*(IV|I{1,3})(?:_(.*))?$/i))) {
@@ -2484,9 +2485,9 @@ const T = (en, ko) => lang === 'ko' ? ko : en;
 const WD_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 const SM_STORE = 'lpb.simple.v1';
-const sm = { sem: 'B', to: '', at: 0, lv: '', subj: '', days: [], own: { lesson: '', ic: ['', '', ''], hw: '' }, cls: '', date: '', week: [], time: '', room: '', names: '', listCls: '', planLang: 'en', fmt: 'docx', books: false, next: {}, forms: [], batch: [] };
-try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); for (const k of ['sem', 'to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'next', 'listCls', 'week', 'src', 'tsyl']) if (v[k] != null) sm[k] = v[k]; } catch {}
-function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl })); } catch {} }
+const sm = { sem: 'A', semSet: false, to: '', at: 0, lv: '', subj: '', days: [], own: { lesson: '', ic: ['', '', ''], hw: '' }, cls: '', date: '', week: [], time: '', room: '', names: '', listCls: '', planLang: 'en', fmt: 'docx', books: false, next: {}, forms: [], batch: [] };
+try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); sm.semSet = !!v.semSet; if (v.semSet && v.sem) sm.sem = v.sem; for (const k of ['to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'next', 'listCls', 'week', 'src', 'tsyl']) if (v[k] != null) sm[k] = v[k]; } catch {}
+function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, semSet: sm.semSet, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl })); } catch {} }
 /* plans set aside with "Add another class": a snapshot of each finished plan, so a day of classes downloads together */
 const SM_PLAN = ['sem', 'lv', 'subj', 'days', 'own', 'cls', 'date', 'week', 'time', 'room', 'names', 'listCls', 'to', 'src', 'tsyl'];
 const smSnap = () => ({ ...JSON.parse(JSON.stringify(Object.fromEntries(SM_PLAN.map(k => [k, sm[k]])))), forms: sm.forms });
@@ -2921,7 +2922,7 @@ $('#smSet').addEventListener('click', e => {
 });
 for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.sem) { if (sm.sem !== b.dataset.sem) { sm.sem = b.dataset.sem; if (sm.lv && !smSubjects(sm.lv).includes(sm.subj)) sm.subj = ''; sm.days = []; smSave(); } return smRender(); }
+  if (b.dataset.sem) { sm.semSet = true; if (sm.sem !== b.dataset.sem) { sm.sem = b.dataset.sem; if (sm.lv && !smSubjects(sm.lv).includes(sm.subj)) sm.subj = ''; sm.days = []; smSave(); } return smRender(); }
   if (b.dataset.lv) { if (sm.lv !== b.dataset.lv) { sm.lv = b.dataset.lv; if (!smSubjects(sm.lv).includes(sm.subj)) sm.subj = ''; sm.days = []; } if (sm.listCls && smLevelOf(sm.listCls) !== sm.lv) Object.assign(sm, { listCls: '', cls: '', time: '', room: '' }); smSave(); return smRender(); }
   if (b.dataset.subj) { if (sm.subj !== b.dataset.subj) { sm.subj = b.dataset.subj; const nx = sm.next[smKey()]; sm.days = nx && smSyl(sm.lv, sm.subj)?.d[nx] ? [nx] : []; } smSave(); return smGo(2); }
   if (b.dataset.src) { if ((sm.src || 'built') !== b.dataset.src) { sm.src = b.dataset.src; sm.days = []; smSave(); } return smRender(); }
