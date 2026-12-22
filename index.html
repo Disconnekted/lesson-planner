@@ -1985,51 +1985,102 @@ async function driveList(folder){
   return out;
 }
 const GD_FOLDER = 'application/vnd.google-apps.folder', GD_TREE = 'lp.gdtree.';
-/* every file name in the semester's course folder ("05. A Course"), with its path; kept on this device for 12 hours */
-async function driveTree(sem){
-  try { const c = JSON.parse(localStorage.getItem(GD_TREE + sem) || 'null'); if (c && c.root === driveRoot() && Date.now() - c.at < 12 * 3600e3) return c.items; } catch {}
+const GD_SKIP = /\b(mp3|audio|sound|ppts?|slides?|video|movie)s?\b|음원|동영상|영상/i; // folders whose files are never used
+/* the files in many folders with one request: ('a' in parents or 'b' in parents …), page by page */
+async function driveListMany(ids){
+  const out = []; let pageToken = '';
+  do {
+    const j = await driveGet('files', { q: `(${ids.map(id => `'${id}' in parents`).join(' or ')}) and trashed = false`, fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents)', pageSize: 1000, supportsAllDrives: true, includeItemsFromAllDrives: true, ...(pageToken ? { pageToken } : {}) });
+    out.push(...(j.files || [])); pageToken = j.nextPageToken || '';
+  } while (pageToken);
+  return out;
+}
+const driveTreeCached = sem => { try { const c = JSON.parse(localStorage.getItem(GD_TREE + sem) || 'null'); return c && c.root === driveRoot() ? c : null; } catch { return null; } };
+/* every file name in the semester's course folder ("05. A Course"), with its path. One request per folder level
+   (40 folders at a time, 4 requests at once) instead of one per folder. */
+async function driveTreeFetch(sem, quiet){
   const top = (await driveList(driveRoot())).find(x => x.mimeType === GD_FOLDER && new RegExp(`(^|\\s)${sem}\\s*Course`, 'i').test(x.name));
   if (!top) throw Object.assign(new Error('nocourse'), { nocourse: true });
-  const items = [], todo = [[top.id, top.name + '/', 0]];
-  const one = async () => {
-    while (todo.length) {
-      const [id, path, depth] = todo.shift();
-      for (const x of await driveList(id)) {
-        if (x.mimeType === GD_FOLDER) { if (depth < 5) todo.push([x.id, path + x.name + '/', depth + 1]); }
-        else if (!/^application\/vnd\.google-apps/.test(x.mimeType)) items.push({ id: x.id, name: x.name, path: path + x.name, size: +x.size || 0, mod: x.modifiedTime || '' });
-      }
-      GDRIVE.busy = T(`Looking through the ${sem} Course in Google Drive… ${items.length} files so far.`, `구글 드라이브의 ${sem} Course를 살펴보는 중… 지금까지 ${items.length}개 파일.`); courseSay();
+  const items = [], path = new Map([[top.id, top.name + '/']]);
+  let level = [top.id];
+  for (let depth = 0; level.length && depth <= 5; depth++) {
+    const groups = []; for (let i = 0; i < level.length; i += 40) groups.push(level.slice(i, i + 40));
+    const next = [];
+    for (let i = 0; i < groups.length; i += 4) for (const list of await Promise.all(groups.slice(i, i + 4).map(driveListMany))) for (const x of list) {
+      const dir = path.get((x.parents || []).find(p => path.has(p))); if (dir == null) continue;
+      if (x.mimeType === GD_FOLDER) { if (depth < 5 && !GD_SKIP.test(x.name)) { path.set(x.id, dir + x.name + '/'); next.push(x.id); } }
+      else if (!/^application\/vnd\.google-apps/.test(x.mimeType)) items.push({ id: x.id, name: x.name, path: dir + x.name, size: +x.size || 0, mod: x.modifiedTime || '' });
     }
-  };
-  // a few folders at a time; new folders join the queue as they are found
-  let running = []; do { running = Array.from({ length: Math.min(6, todo.length) }, one); await Promise.all(running); } while (todo.length);
+    if (!quiet) { GDRIVE.busy = T(`Looking through the ${sem} Course in Google Drive… ${items.length} files so far.`, `구글 드라이브의 ${sem} Course를 살펴보는 중… 지금까지 ${items.length}개 파일.`); courseSay(); }
+    level = next;
+  }
   try { localStorage.setItem(GD_TREE + sem, JSON.stringify({ root: driveRoot(), at: Date.now(), items })); } catch {}
   return items;
 }
-function driveApply(items){
-  GDRIVE.files = items.map(it => { const f = new File([], it.name); DRIVE_ID.set(f, it); COURSE_PATH.set(f, it.path); return f; });
+/* the list kept on this device is used straight away (up to 30 days old); when it is over an hour old it is
+   checked again quietly afterwards, and any new or changed files are picked up */
+async function driveTree(sem){
+  const c = driveTreeCached(sem);
+  if (c && Date.now() - c.at < 30 * 86400e3) {
+    if (Date.now() - c.at > 3600e3) setTimeout(() => driveTreeFetch(sem, true).then(items => {
+      if (GDRIVE.sem !== sem || GDRIVE.busy) return;
+      const have = new Map(GDRIVE.files.filter(f => !DRIVE_ID.has(f)).map(f => [COURSE_PATH.get(f), f]));
+      driveApply(items, have); courseRebuild();
+    }).catch(err => console.warn('Google Drive list check:', err)), 1500);
+    return c.items;
+  }
+  return driveTreeFetch(sem);
+}
+function driveApply(items, have){
+  GDRIVE.files = items.map(it => { const got = have?.get(it.path); if (got && got.gdmod === it.mod) return got; const f = new File([], it.name); DRIVE_ID.set(f, it); COURSE_PATH.set(f, it.path); return f; });
 }
 /* download what these plans need (books for their pages, the day's tests and word lists), each once per device */
-async function driveFetchFor(forms, withAK){
+async function driveFetchFor(forms, withAK, cacheOnly){
   const need = new Map();
   for (const f of forms) {
     const s = sylById(f.sylId); if (!s) continue;
     for (const r of parseMat(f.mat)) { const h = bookHit(slotKey(f.sylId, r.book)); if (h && DRIVE_ID.has(h.file)) need.set(h.file, h); }
     for (const x of dayExtras(f, s)) if ((withAK || !x.ak) && DRIVE_ID.has(x.file)) need.set(x.file, x);
   }
-  const list = [...need.keys()]; if (!list.length) return 0;
-  let done = 0;
-  for (const ph of list) {
-    const it = DRIVE_ID.get(ph), mb = it.size / 1048576;
-    GDRIVE.busy = T(`Getting files from Google Drive: ${done + 1} of ${list.length}${mb >= 5 ? ` (${it.name}, ${Math.round(mb)} MB, only the first time)` : ''}…`, `구글 드라이브에서 파일 가져오는 중: ${list.length}개 중 ${done + 1}번째${mb >= 5 ? ` (${it.name}, ${Math.round(mb)}MB, 처음 한 번만)` : ''}…`); courseSay();
-    const key = `gd:${it.id}:${it.mod}`;
-    let file = (await bookGet(key))?.file;
-    if (!file) { file = new File([await driveGet('files/' + it.id, { alt: 'media', supportsAllDrives: true }, true)], it.name, { type: 'application/pdf' }); bookPut(key, { file, name: it.name }); }
-    COURSE_PATH.set(file, it.path);
-    const i = GDRIVE.files.indexOf(ph); if (i >= 0) GDRIVE.files[i] = file;
-    done++;
-  }
+  const list = [...need.keys()].sort((x, y) => DRIVE_ID.get(x).size - DRIVE_ID.get(y).size); if (!list.length) return 0;
+  // small files first, 4 at a time; a big book shows how much has come so far
+  let done = 0; const got = new Map(), todo = list.slice();
+  const say = () => {
+    if (cacheOnly) return;
+    const big = [...got.values()].sort((x, y) => y.size - x.size)[0], mb = n => Math.round(n / 1048576);
+    const extra = big && big.size >= 5 * 1048576 ? T(` · ${big.name}: ${mb(big.got)} of ${mb(big.size)} MB (only the first time)`, ` · ${big.name}: ${mb(big.size)}MB 중 ${mb(big.got)}MB (처음 한 번만)`) : '';
+    GDRIVE.busy = T(`Getting files from Google Drive: ${done} of ${list.length} done${extra}…`, `구글 드라이브에서 파일 가져오는 중: ${list.length}개 중 ${done}개 완료${extra}…`); courseSay();
+  };
+  let tick = 0; const sayLater = () => { const t = Date.now(); if (t - tick > 400) { tick = t; say(); } };
+  const one = async () => {
+    while (todo.length) {
+      const ph = todo.shift(), it = DRIVE_ID.get(ph), key = `gd:${it.id}:${it.mod}`;
+      let file = (await bookGet(key))?.file;
+      if (!file && cacheOnly) continue;
+      if (!file) {
+        const g = { name: it.name, size: it.size, got: 0 }; got.set(ph, g); sayLater();
+        file = new File([await driveGetFile(it.id, n => { g.got = n; sayLater(); })], it.name, { type: 'application/pdf' });
+        got.delete(ph); bookPut(key, { file, name: it.name });
+      }
+      file.gdmod = it.mod; COURSE_PATH.set(file, it.path);
+      const i = GDRIVE.files.indexOf(ph); if (i >= 0) GDRIVE.files[i] = file;
+      done++; say();
+    }
+  };
+  say(); await Promise.all(Array.from({ length: Math.min(4, list.length) }, one));
   return done;
+}
+/* one file's bytes, reporting how much has arrived */
+async function driveGetFile(id, onBytes){
+  if (!GDRIVE.token || Date.now() > GDRIVE.exp - 30000) throw Object.assign(new Error('signin'), { signin: true });
+  const r = await fetch(`${GD_API}files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: 'Bearer ' + GDRIVE.token } });
+  if (r.status === 401) { GDRIVE.token = ''; throw Object.assign(new Error('signin'), { signin: true }); }
+  if (r.status === 403 || r.status === 404) throw Object.assign(new Error('noaccess'), { noaccess: true });
+  if (!r.ok) throw new Error('Google Drive answered ' + r.status);
+  if (!r.body?.getReader) return r.blob();
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(n); }
+  return new Blob(parts);
 }
 function driveError(err){
   console.warn('Google Drive:', err);
@@ -2067,7 +2118,15 @@ document.addEventListener('click', e => {
   if (GDRIVE.files.length && GDRIVE.sem === sm.sem) { try { localStorage.removeItem(GD_TREE + sm.sem); } catch {} GDRIVE.files = []; }
   driveStart();
 });
-setTimeout(() => packReady.then(() => { if (driveOn()) gisLoad().catch(err => console.warn(err)); }), 0);
+/* on opening: the file list and files already on this device are used without signing in again */
+async function driveRestore(){
+  const sem = sm.sem, c = driveTreeCached(sem);
+  if (!c || GDRIVE.files.length || Date.now() - c.at > 30 * 86400e3) return;
+  driveApply(c.items); GDRIVE.sem = sem; courseRebuild();
+  if (await driveFetchFor(smAllForms(), true, true)) courseRebuild();
+  try { smRender(); smBooks(); } catch {}
+}
+setTimeout(() => packReady.then(() => { if (!driveOn()) return; gisLoad().catch(err => console.warn(err)); driveRestore().catch(err => console.warn('Google Drive:', err)); }), 0);
 setTimeout(() => { matFileRestore().catch(() => {}).then(courseFolderRestore).catch(err => console.warn(err)); }, 0);
 /* a class's syllabus from the folder: "02. V3B_SPC_syllabi.pdf" */
 function folderSyllabus(level, subject){
@@ -3000,6 +3059,8 @@ function smBookText1(){
   return T(`${ready} of ${keys.length} books found. Missing: ${keys.filter(k => state.books[k]?.status !== 'ok').map(k => k.split('|')[1]).join(', ')}.`, `교재 ${keys.length}권 중 ${ready}권 찾음. 없는 교재: ${keys.filter(k => state.books[k]?.status !== 'ok').map(k => k.split('|')[1]).join(', ')}.`);
 }
 async function smBooks(){
+  // Drive files already on this device count straight away, without signing in
+  if (GDRIVE.files.length && !GDRIVE.busy && (await driveFetchFor(smAllForms(), true, true).catch(() => 0))) return courseRebuild();
   for (const k of smSlots()) {
     if (state.books[k]?.status === 'ok' || bookFromFolder(k)) continue;
     const v = await bookGet(slotStoreKey(k)).catch(() => null);
