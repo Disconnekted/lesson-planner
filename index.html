@@ -81,7 +81,7 @@ td .code{font:500 13px var(--f-mono);white-space:nowrap}
 .icrow{display:flex;gap:4px}.icrow input{flex:1;min-width:0}.icdel{padding:2px 8px}
 .sm-plan .addbox{margin-top:4px;padding:3px 10px;font-size:13px}
 .card textarea.note{resize:vertical;min-height:0}
-.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.icrow.hwc{margin-bottom:4px}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.icrow.hwc{margin-bottom:4px}.lblrow{display:flex;align-items:center;justify-content:space-between;gap:6px}.lblrow .icdel{padding:0 7px;line-height:1.4}.addback{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:8px}
 .card .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700}
 .card .names{font-size:12.5px;color:var(--muted)}
 .example{opacity:.85}
@@ -1096,6 +1096,23 @@ const hwEdit = f => Array.isArray(f.cols?.hwl) ? f.cols.hwl : String(f.cols?.hw 
 const hwList = f => hwEdit(f).map(x => String(x).trim()).filter(Boolean).slice(0, HW_MAX);
 const hwNone = f => Array.isArray(f.cols?.hwl) && !f.cols.hwl.length;
 function hwSet(f, list){ f.cols = f.cols || {}; f.cols.hwl = list.slice(0, HW_MAX); f.cols.hw = list.map(x => String(x).trim()).filter(Boolean).join(' / '); }
+/* boxes deleted on the card ("Change something on a plan"): f.off[key] = true leaves that box off the plan; the text is kept so it can be added back */
+const OFF_BOXES = [['lesson', 'Lesson', '수업 내용'], ['phw', 'Previous lesson’s homework', '지난 수업 숙제'], ['hw', 'Today’s homework', '오늘 숙제'], ['c3', 'Column 3', '점수 칸 3'], ['c4', 'Column 4', '점수 칸 4'], ['mat', 'Book pages', '교재 페이지']];
+const isOff = (f, k) => !!f.off?.[k];
+function setOff(f, k, on){
+  f.off = { ...(f.off || {}) };
+  if (k === 'mat') { if (on) { f.offMat = f.mat; f.mat = ''; } else { f.mat = f.offMat || f.mat || ''; delete f.offMat; } }
+  if (on) f.off[k] = true; else delete f.off[k];
+}
+/* score table columns that are drawn, and their widths: deleted columns give their room to the others */
+function scoreLayout(f){
+  const n = hwList(f).length, none = hwNone(f), w = scoreWidths(n, none), last = w.length - 1;
+  const keep = w.map((_, k) => k).filter(k => !(k === last - 1 && isOff(f, 'c3')) && !(k === last && isOff(f, 'c4')));
+  const freed = w.reduce((a, x, k) => keep.includes(k) ? a : a + x, 0), others = keep.filter(k => k > 0);
+  const widths = keep.map(k => w[k] + (k > 0 ? Math.floor(freed / others.length) : 0));
+  widths[1] += SCORE_W - widths.reduce((a, b) => a + b, 0);
+  return { widths, keep };
+}
 /* widths in twips; the score table is 7004 wide so the plan side of the page can be wider */
 const SCORE_W = 7004, PLAN_W = 8300, COL_GAP = 400;
 function scoreWidths(n, none){
@@ -1120,21 +1137,25 @@ function fileName(f){ return `${f.key}_Lesson_Plan_${tagOf(f)}.docx`; }
 const IC_MAX = 6; /* In Class boxes: 3 by default, teachers can add up to 6 */
 function cardHtml(f, i, example){
   const dis = example ? 'disabled' : '', tr = example ? en => en : T; /* the example card is drawn before T exists */
+  const del = k => example ? '' : `<button type="button" class="small icdel" data-offdel="${k}" aria-label="${tr('Delete this box', '이 칸 삭제')}" title="${tr('Delete this box', '이 칸 삭제')}">✕</button>`;
+  const lbl = (k, text) => `<div class="lblrow"><span class="lbl">${text}</span>${del(k)}</div>`;
+  const offs = OFF_BOXES.filter(([k]) => isOff(f, k));
   return `<div class="card ${example ? 'example' : ''}" data-i="${i}">
     <div class="top"><b>${esc(f.key)}</b>${example ? '<span class="badge">Example</span>' : document.body.classList.contains('simple') && sm.forms.length < 2 ? '' : `<button class="small" data-dl="${i}">Download</button>`}</div>
     <div class="meta">${esc(f.date ? folderName(f.date) : f.day ? `Day ${f.day}` : '')} · ${esc(f.time || 'no time')} · Room ${esc(f.room || '–')} · ${esc(f.subject || 'no subject')}${f.sylName ? `<br>Day ${f.day} from ${esc(f.sylName)}` : ''}</div>
     <span class="lbl">Class</span><input ${dis} id="c${i}cls" data-k="cls" value="${esc(f.cls)}">
-    <span class="lbl">Lesson</span><textarea ${dis} class="note" id="c${i}les" data-k="lesson" rows="2">${esc(f.lesson)}</textarea>
-    <span class="lbl">${tr('Previous lesson’s homework', '지난 수업 숙제')}</span><textarea title="One per line"  ${dis} id="c${i}phw" data-k="phw" rows="2">${esc((f.phw || []).join('\n'))}</textarea>
-    <span class="lbl">In class</span>
-    ${f.ic.map((r, j) => `<div class="ic"><div class="icrow"><input ${dis} id="c${i}t${j}" data-ic="${j}" data-p="title" value="${esc(r.title)}" placeholder="p.43 Activity">${!example && f.ic.length > 1 ? `<button type="button" class="small icdel" data-icdel="${j}" aria-label="${T('Remove this box', '이 칸 빼기')}" title="${T('Remove this box', '이 칸 빼기')}">✕</button>` : ''}</div><textarea ${dis} class="note" id="c${i}n${j}" data-ic="${j}" data-p="note" rows="2" placeholder="Short note">${esc(r.note)}</textarea></div>`).join('')}
+    ${isOff(f, 'lesson') ? '' : lbl('lesson', 'Lesson') + `<textarea ${dis} class="note" id="c${i}les" data-k="lesson" rows="2">${esc(f.lesson)}</textarea>`}
+    ${isOff(f, 'phw') ? '' : lbl('phw', tr('Previous lesson’s homework', '지난 수업 숙제')) + `<textarea title="One per line"  ${dis} id="c${i}phw" data-k="phw" rows="2">${esc((f.phw || []).join('\n'))}</textarea>`}
+    <span class="lbl">In class</span>${f.ic.length ? '' : `<div class="hint">${tr('No In Class boxes.', '수업 활동 칸 없음')}</div>`}
+    ${f.ic.map((r, j) => `<div class="ic"><div class="icrow"><input ${dis} id="c${i}t${j}" data-ic="${j}" data-p="title" value="${esc(r.title)}" placeholder="p.43 Activity">${!example ? `<button type="button" class="small icdel" data-icdel="${j}" aria-label="${T('Remove this box', '이 칸 빼기')}" title="${T('Remove this box', '이 칸 빼기')}">✕</button>` : ''}</div><textarea ${dis} class="note" id="c${i}n${j}" data-ic="${j}" data-p="note" rows="2" placeholder="Short note">${esc(r.note)}</textarea></div>`).join('')}
     ${!example && f.ic.length < IC_MAX ? `<button type="button" class="small" data-icadd="${i}">${T('+ Add a box', '+ 칸 추가')}</button>` : ''}
-    <span class="lbl">${tr('Today’s homework', '오늘 숙제')}</span><textarea title="One per line"  ${dis} id="c${i}hw" data-k="hw" rows="3">${esc(f.hw.join('\n'))}</textarea>
+    ${isOff(f, 'hw') ? '' : lbl('hw', tr('Today’s homework', '오늘 숙제')) + `<textarea title="One per line"  ${dis} id="c${i}hw" data-k="hw" rows="3">${esc(f.hw.join('\n'))}</textarea>`}
     <span class="lbl">${tr('Homework check columns', '숙제 확인 칸')}</span>
     ${hwEdit(f).map((h, k) => `<div class="icrow hwc"><input ${dis} id="c${i}h${k}" data-hwc="${k}" value="${esc(h)}" placeholder="${tr('e.g. WB p.12-13', '예: WB p.12-13')}" title="${tr('Heading of this homework column', '이 숙제 칸의 제목')}">${example ? '' : `<button type="button" class="small icdel" data-hwdel="${k}" aria-label="${T('Delete this column', '이 칸 삭제')}" title="${T('Delete this column', '이 칸 삭제')}">✕</button>`}</div>`).join('') || `<div class="hint">${hwNone(f) ? tr('No homework column.', '숙제 칸 없음') : tr('One “H/W” column.', '“숙제” 칸 하나')}</div>`}
     ${!example && hwEdit(f).length < HW_MAX ? `<button type="button" class="small" data-hwadd="${i}">${T('+ Add a column', '+ 칸 추가')}</button>` : ''}
-    <span class="lbl">${tr('Other score columns', '다른 점수 칸')}</span><div class="cols2"><input ${dis} id="c${i}c3" data-col="c3" value="${esc(f.cols?.c3 || '')}" placeholder="Column 3"><input ${dis} id="c${i}c4" data-col="c4" value="${esc(f.cols?.c4 || '')}" placeholder="Column 4"></div>
-    <span class="lbl">Book pages</span><input ${dis} id="c${i}mat" data-k="mat" value="${esc(f.mat || '')}" placeholder="Student Book p.6-11; Workbook p.5-6">
+    ${isOff(f, 'c3') && isOff(f, 'c4') ? '' : `<span class="lbl">${tr('Other score columns', '다른 점수 칸')}</span><div class="cols2">${isOff(f, 'c3') ? '' : `<div class="icrow"><input ${dis} id="c${i}c3" data-col="c3" value="${esc(f.cols?.c3 || '')}" placeholder="Column 3">${del('c3')}</div>`}${isOff(f, 'c4') ? '' : `<div class="icrow"><input ${dis} id="c${i}c4" data-col="c4" value="${esc(f.cols?.c4 || '')}" placeholder="Column 4">${del('c4')}</div>`}</div>`}
+    ${isOff(f, 'mat') ? '' : lbl('mat', 'Book pages') + `<input ${dis} id="c${i}mat" data-k="mat" value="${esc(f.mat || '')}" placeholder="Student Book p.6-11; Workbook p.5-6">`}
+    ${offs.length && !example ? `<div class="addback"><span class="hint">${tr('Deleted:', '삭제한 칸:')}</span>${offs.map(([k, en, ko]) => `<button type="button" class="small" data-offadd="${k}" title="${tr('Put this box back', '이 칸 되살리기')}">+ ${(k === 'c3' || k === 'c4') && f.cols?.[k] ? esc(f.cols[k]) : tr(en, ko)}</button>`).join('')}</div>` : ''}
     <div class="names">${f.names.length} ${f.names.length === 1 ? 'student' : 'students'}: ${esc(f.names.filter(Boolean).slice(0, 6).join(', '))}${f.names.length > 6 ? '…' : ''}</div>
   </div>`;
 }
@@ -1195,10 +1216,11 @@ function logoUrl(){
 function formFields(f){
   return {
     cls: f.cls, date: f.date ? `${d2(f.date.getDate())}/${d2(f.date.getMonth() + 1)}/${f.date.getFullYear()}` : '', time: f.time, room: f.room, subject: f.subject,
-    from: $('#teacher').value.trim(), lesson: f.lesson,
+    from: $('#teacher').value.trim(), lesson: isOff(f, 'lesson') ? '' : f.lesson,
     ic: f.ic.map(r => r.title + (r.note ? (r.title ? ' – ' : '') + r.note : '')),
-    hw: f.hw.slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
-    phw: (f.phw || []).slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
+    hw: isOff(f, 'hw') ? [] : f.hw.slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
+    phw: isOff(f, 'phw') ? [] : (f.phw || []).slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
+    off: { ...(f.off || {}) },
   };
 }
 async function formPdf(f){
@@ -1247,50 +1269,57 @@ async function formImageDraw(f){
   at(X, 132, HL, 50, L('Classroom', v.room)); at(X + HL - 1, 132, LW - HL + 1, 50, L('Subject', v.subject));
   head(181, 30, 'Teachers');
   at(X, 210, HL, 46, L('From', v.from)); at(X + HL - 1, 210, LW - HL + 1, 46, L('To', f.to || ''));
-  /* previous homework above the plan, today's homework below it; every box grows to fit its text and, if the column would run off the page, the text gets a little smaller */
-  const nIc = Math.max(1, v.ic.length);
+  /* previous homework above the plan, today's homework below it; every box grows to fit its text and, if the column would run off the page, the text gets a little smaller.
+     A box deleted on the card is left off, and the boxes that are left share its room */
+  const nIc = v.ic.length, showP = !isOff(f, 'phw'), showH = !isOff(f, 'hw'), showL = !isOff(f, 'lesson');
   const icHtml = (j, fs) => `<span style="font-size:${fs}px;line-height:${nIc > 3 ? 1.2 : 1.35}">${esc(v.ic[j] || '')}</span>`;
   const hwHtml = (list, fs) => list.map(h => `<div style="font-size:${fs}px;margin-top:1px">${esc(h)}</div>`).join('');
   const meas = document.createElement('div');
   meas.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;font-family:' + host.style.fontFamily;
   document.body.appendChild(meas);
   const need = (w, html, pad) => { meas.innerHTML = `<div style="box-sizing:border-box;width:${w}px;padding:${pad};border:1px solid #000">${html}</div>`; return Math.ceil(meas.firstChild.getBoundingClientRect().height) + 3; };
-  const lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })());
-  at(X, 255, LW, lesH, L('Lesson', v.lesson));
-  const HH = 26, y1 = 255 + lesH - 1, start = y1 + HH + 35 + HH - 2, target = 820 - start, room = 895 - start;
+  let lesH = 0;
+  if (showL) { lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })()); at(X, 255, LW, lesH, L('Lesson', v.lesson)); }
+  const HH = 26, y1 = 255 + (showL ? lesH - 1 : 0);
+  const boxes = [...(showP ? [{ k: 'phw', def: 80 }] : []), ...[...Array(nIc)].map((_, j) => ({ k: 'ic', j, def: 250 / nIc })), ...(showH ? [{ k: 'hw', def: 116 }] : [])];
+  const start = y1 + (showP ? HH - 1 : 0) + (nIc ? 34 : 0) + (showH ? HH - 1 : 0), target = 820 - start, room = 895 - start;
+  const defSum = boxes.reduce((a, b) => a + b.def, 0) || 1;
   const icBase = nIc > 4 ? 11 : nIc > 3 ? 12 : 13, icPad = nIc > 4 ? '3px 8px' : '6px 8px';
-  const defs = [80, ...Array(nIc).fill(250 / nIc), 116].map(d => d * Math.max(0.8, target / 446));
-  let hs, icFont, hwFont;
+  const defs = boxes.map(b => b.def * Math.max(0.8, target / defSum));
+  let hs = defs, icFont = icBase, hwFont = 12;
   try {
-    for (let step = 0; step <= 3; step++) {
+    for (let step = 0; step <= 3 && boxes.length; step++) {
       icFont = Math.max(9, icBase - step); hwFont = Math.max(9, 12 - step);
-      const needs = [need(LW, hwHtml(v.phw, hwFont), '5px 8px'), ...[...Array(nIc)].map((_, j) => need(ICW, icHtml(j, icFont), icPad)), need(LW, hwHtml(v.hw, hwFont), '5px 8px')];
+      const needs = boxes.map(b => b.k === 'ic' ? need(ICW, icHtml(b.j, icFont), icPad) : need(LW, hwHtml(v[b.k], hwFont), '5px 8px'));
       if (needs.every((n, k) => n <= defs[k])) { hs = defs; break; }
       const sum = needs.reduce((a, b) => a + b, 0), spare = Math.max(0, target - sum) / needs.length;
       hs = needs.map(n => n + spare);
       if (sum <= room) break;
     }
   } finally { meas.remove(); }
+  const hOf = (k, j) => hs[boxes.findIndex(b => b.k === k && (j == null || b.j === j))];
   let y = y1;
-  head(y, HH, 'Previous lesson’s homework'); y += HH - 1;
-  at(X, y, LW, Math.round(hs[0]), hwHtml(v.phw, hwFont), 'padding:5px 8px'); y += Math.round(hs[0]) - 1;
-  head(y, 35, 'In Class', X, ICW); head(y, 35, 'Finished', X + ICW - 1, FW); y += 34;
-  let y0 = y;
-  for (let j = 0; j < nIc; j++) {
-    const yy = Math.round(y0), h = Math.round(y0 + hs[j + 1]) - yy + 1; y0 += hs[j + 1];
-    at(X, yy, ICW, h, icHtml(j, icFont), nIc > 4 ? 'padding:3px 8px' : '');
-    at(X + ICW - 1, yy, FW, h, `<span style="display:inline-block;width:12px;height:12px;border:1px solid #000;margin-top:${Math.max(4, Math.round(h / 2 - 13))}px"></span>`, 'text-align:center');
+  if (showP) { head(y, HH, 'Previous lesson’s homework'); y += HH - 1; at(X, y, LW, Math.round(hOf('phw')), hwHtml(v.phw, hwFont), 'padding:5px 8px'); y += Math.round(hOf('phw')) - 1; }
+  if (nIc) {
+    head(y, 35, 'In Class', X, ICW); head(y, 35, 'Finished', X + ICW - 1, FW); y += 34;
+    let y0 = y;
+    for (let j = 0; j < nIc; j++) {
+      const hj = hOf('ic', j), yy = Math.round(y0), h = Math.round(y0 + hj) - yy + 1; y0 += hj;
+      at(X, yy, ICW, h, icHtml(j, icFont), nIc > 4 ? 'padding:3px 8px' : '');
+      at(X + ICW - 1, yy, FW, h, `<span style="display:inline-block;width:12px;height:12px;border:1px solid #000;margin-top:${Math.max(4, Math.round(h / 2 - 13))}px"></span>`, 'text-align:center');
+    }
+    y = Math.round(y0);
   }
-  y = Math.round(y0);
-  head(y, HH, 'Today’s homework'); y += HH - 1;
-  at(X, y, LW, Math.round(hs[nIc + 1]), hwHtml(v.hw, hwFont), 'padding:5px 8px');
+  if (showH) { head(y, HH, 'Today’s homework'); y += HH - 1; at(X, y, LW, Math.round(hOf('hw')), hwHtml(v.hw, hwFont), 'padding:5px 8px'); }
   // right: names
-  const hws = hwList(f), none = hwNone(f), sw = scoreWidths(hws.length, none), cx = [X + LW + 31], cl = f.cols || {};
-  sw.forEach(x => cx.push(cx[cx.length - 1] + x * (1244 - cx[0]) / SCORE_W));
-  for (let i = 0; i < cx.length; i++) cx[i] = Math.round(cx[i]);
+  const hws = hwList(f), none = hwNone(f), cl = f.cols || {};
   const heads = ['', 'Name', 'Attendance', ...(none ? [] : hws.length > 1 ? hws.map(h => `<span style="font-size:10px;line-height:1.1;display:block">${esc(h)}</span><span style="font-size:10px">(<b>O,△,X</b>)</span>`) : hws.length ? hws.map(h => `${lb('H/W<br>(<b>O,△,X</b>)').replace('<br>', ' ')}<br><span style="font-size:9px;line-height:1.05;display:block">${esc(h)}</span>`) : [lb('H/W<br>(<b>O,△,X</b>)')]), lb('Participation'), lb('Word Test')];
   const n3 = heads.length - 2;
   if (cl.c3) heads[n3] = esc(cl.c3); if (cl.c4) heads[n3 + 1] = esc(cl.c4);
+  const { widths: sw, keep } = scoreLayout(f), cx = [X + LW + 31];
+  heads.splice(0, heads.length, ...heads.filter((_, k) => keep.includes(k)));
+  sw.forEach(x => cx.push(cx[cx.length - 1] + x * (1244 - cx[0]) / SCORE_W));
+  for (let i = 0; i < cx.length; i++) cx[i] = Math.round(cx[i]);
   /* headings never get cut off: the heading row grows (and the name rows share what is left) */
   const small = t => /<br>/.test(t) || t.replace(/<[^>]+>/g, '').length > 9;
   const headHtml = t => `<span style="font-size:${small(t) ? 12 : 14}px;line-height:1.15">${t}</span>`;
@@ -1342,7 +1371,14 @@ async function buildDocx(f){
     CLASS: f.cls, DATE: f.date ? `${d2(f.date.getDate())}/${d2(f.date.getMonth() + 1)}/${f.date.getFullYear()}` : '', TIME: f.time,
     ROOM: f.room, SUBJECT: f.subject, FROM: $('#teacher').value.trim(), TO: f.to || '', LESSON: f.lesson
   };
-  if (f.ic.length < 3) {
+  const rowAt = (x, key) => { const k = x.indexOf(key); return k < 0 ? null : [x.lastIndexOf('<w:tr ', k), x.indexOf('</w:tr>', k) + 7]; };
+  const dropRow = key => { const r = rowAt(xml, key); if (r) xml = xml.slice(0, r[0]) + xml.slice(r[1]); };
+  if (isOff(f, 'lesson')) dropRow('{{LESSON}}');
+  if (!f.ic.length) {
+    /* every In Class box deleted: no In Class section at all */
+    for (let n = 1; n <= 3; n++) dropRow(`{{IC${n}T}}`);
+    dropRow('>In Class<');
+  } else if (f.ic.length < 3) {
     /* boxes deleted on the plan: drop their rows and let the rest share the space */
     for (let n = 3; n > Math.max(1, f.ic.length); n--) { const k = xml.indexOf(`{{IC${n}T}}`), a = xml.lastIndexOf('<w:tr ', k), b = xml.indexOf('</w:tr>', k) + 7; xml = xml.slice(0, a) + xml.slice(b); }
     const hgt = Math.round(3000 / Math.max(1, f.ic.length));
@@ -1373,9 +1409,9 @@ async function buildDocx(f){
     const tight = singleSpacing;
     const today = headRow('Today’s homework') + tight(body).replace('w:val="2600"', 'w:val="1100"');
     const prev = headRow('Previous lesson’s homework') + tight(body).replace(/\{\{HW(\d)\}\}/g, '{{PHW$1}}').replace('w:val="2600"', 'w:val="800"');
-    xml = xml.slice(0, rs) + today + xml.slice(re);
-    const ci = xml.indexOf('>In Class<'), cs = xml.lastIndexOf('<w:tr ', ci);
-    xml = xml.slice(0, cs) + prev + xml.slice(cs);
+    xml = xml.slice(0, rs) + (isOff(f, 'hw') ? '' : today) + xml.slice(re);
+    /* previous homework goes in just above In Class (or where In Class would be, if it was deleted) */
+    if (!isOff(f, 'phw')) { const ci = xml.indexOf('>In Class<'), cs = ci >= 0 ? xml.lastIndexOf('<w:tr ', ci) : (isOff(f, 'hw') ? xml.indexOf('</w:tbl>') : xml.lastIndexOf('<w:tr ', xml.indexOf('>Today’s homework<'))); xml = xml.slice(0, cs) + prev + xml.slice(cs); }
     /* the plan side of the page is wider than the score table */
     const t1 = xml.indexOf('<w:tbl>'), t1e = xml.indexOf('</w:tbl>', t1), k = PLAN_W / 6157;
     xml = xml.slice(0, t1) + xml.slice(t1, t1e).replace(/(<w:(?:gridCol|tcW|tblW) w:w=")(\d+)"/g, (_, a, n) => `${a}${Math.round(+n * k)}"`) + xml.slice(t1e);
@@ -1388,13 +1424,13 @@ async function buildDocx(f){
   const hws = hwList(f), none = hwNone(f);
   {
     const ti = xml.indexOf('>Name<'), ts = xml.lastIndexOf('<w:tbl>', ti), te = xml.indexOf('</w:tbl>', ts);
-    const w = scoreWidths(hws.length, none);
+    const { widths: w, keep } = scoreLayout(f);
     let tbl = xml.slice(ts, te).replace(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/, '<w:tblGrid>' + w.map(x => `<w:gridCol w:w="${x}"/>`).join('') + '</w:tblGrid>');
     let head = true;
     tbl = tbl.replace(/<w:tr [\s\S]*?<\/w:tr>/g, tr => {
       const tcs = tr.match(/<w:tc>[\s\S]*?<\/w:tc>/g); if (!tcs || tcs.length !== 6) return tr;
       const hw = tcs[3].replace(/ w14:(paraId|textId)="[^"]*"/g, '');
-      const cells = [...tcs.slice(0, 3), ...(none ? [] : !hws.length ? [tcs[3]] : hws.map((h, k) => head ? hw.replace('>H/W</w:t></w:r>', `>${f.ko ? '숙제' : 'H/W'}</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr><w:br/><w:t xml:space="preserve">${xesc(h)}</w:t></w:r>`) : k ? hw : tcs[3])), ...tcs.slice(4)]
+      const cells = [...tcs.slice(0, 3), ...(none ? [] : !hws.length ? [tcs[3]] : hws.map((h, k) => head ? hw.replace('>H/W</w:t></w:r>', `>${f.ko ? '숙제' : 'H/W'}</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr><w:br/><w:t xml:space="preserve">${xesc(h)}</w:t></w:r>`) : k ? hw : tcs[3])), ...tcs.slice(4)].filter((_, k) => keep.includes(k))
         .map((c, k) => c.replace(/<w:tcW w:w="\d+"/, `<w:tcW w:w="${w[k]}"`))
         /* a smaller header font so the narrower headings stay on one line */
         .map(c => head && hws.length > 1 ? c.replace(/(<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?)<w:szCs w:val="18"\/>/g, '$1<w:sz w:val="13"/><w:szCs w:val="13"/>') : c);
@@ -1408,6 +1444,9 @@ async function buildDocx(f){
   }
   if (cols.c3) xml = xml.replace('>Part</w:t>', `>${xesc(cols.c3)}</w:t>`).replace('>icipation</w:t>', '></w:t>');
   if (cols.c4) xml = xml.replace('>Word Test</w:t>', `>${xesc(cols.c4)}</w:t>`);
+  /* the empty line Word needs after the last table is made tiny, so a full score table never pushes a blank second page */
+  { const e = xml.lastIndexOf('</w:tbl>') + 8, pe = xml.indexOf('</w:p>', e);
+    if (e > 7 && pe > e && xml.indexOf('<w:sectPr', e) > pe) xml = xml.slice(0, e) + xml.slice(e, pe).replace(/<w:pPr>[\s\S]*<\/w:pPr>/, '<w:pPr><w:pStyle w:val="MS"/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>') + xml.slice(pe); }
   if (f.ko) xml = koLabels(xml);
   xml = xml.replace(/\{\{(\w+)\}\}/g, (_, k) => xesc(v[k] ?? ''));
   const out = await JSZip.loadAsync(await zip.generateAsync({ type: 'uint8array' }));
@@ -1515,6 +1554,12 @@ async function filesFor(f, o, fmt, skipped){
 }
 function skippedNote(skipped){ return skipped.size ? ` No book file yet for ${[...skipped].join(', ')}, so those pages were left out.` : ''; }
 $('#out').addEventListener('click', async e => {
+  const ob = e.target.closest('[data-offdel],[data-offadd],[data-icdel]');
+  if (ob) {
+    const f = state.forms[+ob.closest('.card[data-i]').dataset.i];
+    if (ob.dataset.icdel != null) f.ic.splice(+ob.dataset.icdel, 1); else setOff(f, ob.dataset.offdel || ob.dataset.offadd, !!ob.dataset.offdel);
+    renderForms(); return;
+  }
   const hb = e.target.closest('[data-hwadd],[data-hwdel]');
   if (hb) {
     const i = +hb.closest('.card[data-i]').dataset.i, f = state.forms[i], l = [...hwEdit(f)];
@@ -2874,7 +2919,7 @@ function smRender1(){
       `<div class="sm-opts"><div><b>${T('Plan language', '계획서 언어')}</b><div class="sm-seg">${[['en', 'English'], ['ko', '한국어'], ['koall', T('All Korean', '모두 한국어')]].map(([v, t]) => `<button type="button" data-pl="${v}" aria-pressed="${sm.planLang === v}">${t}</button>`).join('')}</div>${sm.planLang === 'ko' ? `<div class="hint" style="margin-top:4px">${T('Book and activity names stay in English, as printed in the books.', '교재와 활동 이름은 책에 쓰인 대로 영어로 둡니다.')}</div>` : sm.planLang === 'koall' ? `<div class="hint" style="margin-top:4px">${T('Everything in Korean, including book and activity names. Student names stay as they are.', '교재·활동 이름까지 모두 한국어로 씁니다. 학생 이름은 그대로 둡니다.')}</div>` : ''}</div>` +
       `<div><b>${T('File type', '파일 형식')}</b><div class="sm-seg">${fmts.map(([v, en, ko]) => `<button type="button" data-fmt="${v}" aria-pressed="${sm.fmt === v}">${T(en, ko)}</button>`).join('')}</div></div>` +
       (s ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + '</div>' +
-      `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc(f.hw.join(' · ') || '–')}</div></div>`).join('')}` +
+      `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(isOff(f, 'lesson') ? f.cls || f.key : f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc((isOff(f, 'hw') ? [] : f.hw).join(' · ') || '–')}</div></div>`).join('')}` +
       `<details id="smEdit" ${sm.editOpen ? 'open' : ''}><summary>${T('Change something on a plan', '계획서 내용 고치기')}</summary><div class="cards" id="smCards" style="margin-top:10px">${sm.forms.map((f, i) => cardHtml(f, i)).join('')}</div></details></div>`;
   }
   if (sm.at === 2) h = (smAutoSubj() ? `<div class="sm-cline"><span><b>${esc(sm.cls.trim() || lvLabel(sm.lv))}</b> · ${T(...SM_SUBJ[sm.subj])}${sm.time ? ' · ' + esc(sm.time) : ''}${sm.room ? ' · ' + T('Room', '교실') + ' ' + esc(sm.room) : ''}</span><button type="button" class="small" data-goto="0" title="${T('Change the class, date, teacher names or students', '반, 날짜, 교사 이름, 학생 바꾸기')}">${T('Class details', '반 정보')}</button></div>` : '') + `<div class="sm-src"><b>${T('Lessons from', '수업 내용')}</b><div class="sm-seg">${[['built', s ? T('Built-in syllabus', '내장 계획표') : T('Type my own', '직접 입력')], ['topia', T('TOPIA Syllabus page', 'TOPIA 계획표 페이지')]].map(([v, t]) => `<button type="button" data-src="${v}" aria-pressed="${(sm.src || 'built') === v}">${t}</button>`).join('')}</div></div>` + h;
@@ -3237,6 +3282,11 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   }
   if (b.dataset.icdel != null) {
     const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; f.ic.splice(+b.dataset.icdel, 1); smRender();
+    return;
+  }
+  if (b.dataset.offdel || b.dataset.offadd) {
+    const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; if (!f) return;
+    setOff(f, b.dataset.offdel || b.dataset.offadd, !!b.dataset.offdel); sm.editOpen = true; smRender();
     return;
   }
   if (b.dataset.hwadd != null || b.dataset.hwdel != null) {
