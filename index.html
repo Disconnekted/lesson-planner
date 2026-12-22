@@ -241,9 +241,9 @@ body:not(.simple) .simp{display:none!important}
     <div class="drop" id="dropList"><input type="file" id="fileList" accept=".xlsx,.xls,.csv"><span id="listStatus" class="pill idle">No list yet</span><label style="display:flex;gap:6px;align-items:center;font-size:13.5px;margin-left:auto"><input type="checkbox" id="keepList" checked> Remember my classes on this device</label><button type="button" class="small" id="forgetList" hidden>Forget</button></div>
     <details class="gd" id="topiaBox"><summary style="cursor:pointer;font-weight:700">No class list? Copy your classes from the TOPIA Attendance page</summary>
       <ol class="hint" style="margin:6px 0;padding-left:20px;display:grid;gap:4px">
-        <li><b>One time only:</b> show your bookmarks bar (Ctrl+Shift+B) and drag this button onto it: <a id="bookmarklet" href="#" onclick="return false" class="pill ok" style="text-decoration:none" title="Drag me to your bookmarks bar">Copy students</a> <button type="button" class="small" id="bookmarkCopy">Or copy the bookmark code</button> (it’s the same button as in the name tag tool).</li>
-        <li>On the TOPIA <b>Attendance</b> page for a day, click <b>Copy students</b> in the bookmarks bar. It opens each class’s list and closes it with Cancel. It never presses Save.</li>
-        <li>Click <b>Copy</b> in the red box, then paste below (Ctrl+V). Do it once on a Monday page and once on a Tuesday page to get all your classes with their days, times, rooms and subjects.</li>
+        <li>One time only: set up TOPIA Helper, one bookmark for all the TOPIA tools. <a href="https://disconnekted.github.io/Class-tools/topia-helper.html" target="_blank" rel="noopener">Set up TOPIA Helper</a></li>
+        <li>On the TOPIA Attendance page for a day, click TOPIA Helper in the bookmarks bar, then Copy students. It never presses Save.</li>
+        <li>Click “Copy for name tags” in the red box, then paste below (Ctrl+V). Do it once on a Monday page and once on a Tuesday page to get all your classes with their days, times, rooms and subjects.</li>
       </ol>
       <textarea id="topiaPaste" rows="2" placeholder="Paste here (Ctrl+V)"></textarea>
       <div id="topiaMsg"></div>
@@ -2008,179 +2008,10 @@ function carryDays(){
 }
 $('#dStart').addEventListener('change', carryDays);
 
-/* ---------- TOPIA attendance page: the same "Copy students" bookmark as the name tag tool ----------
-   The bookmark reads the class table and each class's student list (it opens each list and closes it
-   with Cancel, never Save). Its text starts with #TOPIA-NAMETAGS; one paste per day (Mon, Tue...) adds that weekday. */
-function copyStudentsBookmarklet() {
-  var D = document, out = ['#TOPIA-NAMETAGS'];
-  var dateEl = D.querySelector('input[type=date]');
-  if (dateEl && dateEl.value) out.push('#DATE ' + dateEl.value);
-  var vis = function (el) { return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); };
-  var cls = function (el) { return String(el.getAttribute('class') || ''); };
-  var txt = function (el) { return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(); };
-  var isRow = function (el) {
-    var k = el.children;
-    if (el.tagName === 'TR') return true;
-    if (!/row/i.test(cls(el)) || k.length < 2) return false;
-    for (var i = 0; i < k.length; i++) if (!/col|cell/i.test(cls(k[i]))) return false;
-    return true;
-  };
-  var rowsNow = function () {
-    var r = [], all = D.body.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) if (isRow(all[i]) && vis(all[i])) r.push(all[i]);
-    return r;
-  };
-  var cellsOf = function (row) { var c = []; for (var j = 0; j < row.children.length; j++) c.push(txt(row.children[j])); return c.join('\t'); };
-  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-  var banned = /^(save|저장|all present|전체\s*출석)$/i;
-  var squash = function (s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); };
-  var isHead = function (line) { return /(^|\t)(name|이름|성명|학생명)(\t|$)/i.test(line); };
-  var sameClass = function (a, b) { a = squash(a); b = squash(b); return !!a && !!b && (a.indexOf(b) === 0 || b.indexOf(a) === 0 || a.split('(')[0] === b.split('(')[0]); };
-  var popupInfo = function () {
-    var t = D.body.innerText || '';
-    var n = t.match(/(?:student\s*count|학생\s*수|인원\s*수?)\s*[:：]?\s*(\d+)/i);
-    var c = t.match(/class\s*name\s*[:：]\s*([^\n\r\t]+)/i) || t.match(/반\s*이름\s*[:：]\s*([^\n\r\t]+)/);
-    return { count: n ? +n[1] : null, name: c ? c[1].trim() : '' };
-  };
-  var freshRows = function () { return rowsNow().filter(function (r) { return base.indexOf(r) < 0; }); };
-  var box = D.createElement('div');
-  box.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;background:#7A1701;color:#FBEDC5;font:15px Arial,sans-serif;padding:14px 18px;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.35);max-width:360px;max-height:80vh;overflow:auto;line-height:1.4';
-  D.body.appendChild(box);
-  var say = function (h) { box.innerHTML = h; };
-  // Each message is in English, then Korean underneath.
-  var ko = function (h) { return '<div style="font-size:13px;opacity:.85;margin-top:3px">' + h + '</div>'; };
-  var base = rowsNow();
-  base.forEach(function (r) { out.push(cellsOf(r)); });
-  var buttons = [];
-  base.forEach(function (r) {
-    var b = r.querySelector('button');
-    if (b && /attendance|출석/i.test(txt(b))) buttons.push({ btn: b, name: txt(r.children[0]) });
-  });
-  if (!buttons.length) { say('No Attendance buttons found. Open the Attendance page with your class list first.' + ko('출석 버튼을 찾지 못했습니다. 먼저 반 목록이 있는 출석 페이지를 여세요.')); setTimeout(function () { box.remove(); }, 5000); return; }
-  var closePopup = async function () {
-    var closers = Array.prototype.filter.call(D.querySelectorAll('button, a'), function (el) {
-      var w = txt(el);
-      return vis(el) && !banned.test(w) && (/^(cancel|취소|close|닫기)$/i.test(w) || /close/i.test(cls(el)));
-    });
-    closers.sort(function (a, b) { return (/^(cancel|취소)$/i.test(txt(b)) ? 1 : 0) - (/^(cancel|취소)$/i.test(txt(a)) ? 1 : 0); });
-    if (closers.length) closers[0].click();
-    for (var u = 0; u < 40; u++) { await sleep(150); if (!freshRows().length && !popupInfo().name) break; }
-    await sleep(400);
-  };
-  var readClass = async function (item, label, labelKo) {
-    var best = null;
-    for (var attempt = 1; attempt <= 3; attempt++) {
-      say(label + (attempt > 1 ? ' (try ' + attempt + ')' : '') + '&hellip;' + ko(labelKo + (attempt > 1 ? ' (' + attempt + '번째 시도)' : '') + '&hellip;'));
-      item.btn.click();
-      var seen = [], keys = {}, started = Date.now(), changed = Date.now(), info = { count: null };
-      while (Date.now() - started < 15000) {
-        await sleep(200);
-        info = popupInfo();
-        if (info.name && !sameClass(info.name, item.name)) { info = { count: null }; continue; }
-        var lines = freshRows().map(cellsOf);
-        if (lines.length && seen.length && !lines.some(function (l) { return keys[l]; })) { seen = []; keys = {}; }
-        lines.forEach(function (l) { if (!keys[l]) { keys[l] = 1; seen.push(l); changed = Date.now(); } });
-        var n = seen.filter(function (l) { return !isHead(l); }).length;
-        var still = Date.now() - changed;
-        if (info.count !== null && n >= info.count && still > 600) break;
-        if (info.count === null && n > 0 && still > 2500) break;
-        if (info.count !== null && n < info.count && lines.length && still > 800) {
-          var rows = freshRows(), last = rows[rows.length - 1];
-          for (var el = last && last.parentElement; el && el !== D.body; el = el.parentElement) {
-            if (el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
-          }
-        }
-      }
-      var got = { lines: seen, students: seen.filter(function (l) { return !isHead(l); }).length, count: info.count };
-      if (!best || got.students > best.students || (got.count !== null && best.count === null)) best = got;
-      await closePopup();
-      if (best.count !== null ? best.students >= best.count : best.students > 0) break;
-      await sleep(800);
-    }
-    return best;
-  };
-  var readAll = async function () {
-    try {
-      var tok = (D.cookie.match(/(?:^|; )__TP_ACCESS_TOKEN=([^;]+)/) || [])[1];
-      if (!tok) return null;
-      var now = new Date(), day = dateEl && dateEl.value ? dateEl.value : new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-      var get = async function (path) {
-        var res = await fetch('https://front-api.topiaenglishzone.co.kr/v1/t/class/attendance' + path + '?searchDate=' + encodeURIComponent(day),
-          { headers: { Authorization: 'Bearer ' + decodeURIComponent(tok) } });
-        if (!res.ok) throw new Error('http ' + res.status);
-        return res.json();
-      };
-      var found = {}, order = [];
-      var walk = function (v, d) {
-        if (!v || typeof v !== 'object' || d > 6) return;
-        if (Array.isArray(v)) { v.forEach(function (x) { walk(x, d + 1); }); return; }
-        if (typeof v.classId === 'number' && typeof v.className === 'string' && v.className && !found[v.classId]) { found[v.classId] = v.className; order.push(v.classId); }
-        Object.keys(v).forEach(function (k) { walk(v[k], d + 1); });
-      };
-      say('Reading your classes&hellip;' + ko('반 목록을 읽는 중&hellip;'));
-      walk(await get(''), 0);
-      if (order.length !== buttons.length) return null;
-      var list = await Promise.all(order.map(async function (id) {
-        var j = await get('/' + id), info = j && j.data && j.data.info;
-        if (!info || !Array.isArray(info.studentObjList)) throw new Error('no list');
-        return { name: info.className || found[id], students: info.studentObjList.length,
-          count: null,
-          lines: ['English Name\tKorean Name'].concat(info.studentObjList.map(function (s) { return clean(s.nameE) + '\t' + clean(s.nameK); })) };
-      }));
-      var pos = function (r) { for (var k = 0; k < buttons.length; k++) if (sameClass(buttons[k].name, r.name)) return k; return buttons.length; };
-      return list.sort(function (a, b) { return pos(a) - pos(b); });
-    } catch (e) { return null; }
-  };
-  var clean = function (s) { return String(s || '').replace(/[\t\r\n]+/g, ' ').trim(); };
-  (async function () {
-    var report = [], total = 0, short = 0;
-    var list = await readAll();
-    if (!list) {
-      list = [];
-      for (var i = 0; i < buttons.length; i++) {
-        var r = await readClass(buttons[i], 'Reading class ' + (i + 1) + ' of ' + buttons.length + ': <b>' + buttons[i].name + '</b>',
-          '반 읽는 중 (' + (i + 1) + '/' + buttons.length + '): <b>' + buttons[i].name + '</b>');
-        r.name = buttons[i].name; list.push(r);
-      }
-    }
-    list.forEach(function (r) {
-      out.push('▶ ' + r.name);
-      r.lines.forEach(function (l) { out.push(l); });
-      total += r.students;
-      var full = r.count === null || r.students >= r.count;
-      if (!full) short++;
-      report.push((full ? '&#10003; ' : '&#9888; ') + r.name + ': ' + r.students + (r.count !== null ? ' of ' + r.count : '') + ' students');
-    });
-    var text = out.join('\n');
-    if (window.opener && total) {
-      var acked = false, onAck = function (e) { if (e.data && e.data.type === 'lpb-topia-ok') { acked = true; window.removeEventListener('message', onAck); say('Sent <b>' + total + '</b> students to the Lesson Planner. Going back&hellip;' + ko('레슨 플래너로 보냈습니다. 돌아갑니다&hellip;')); setTimeout(function () { window.close(); }, short ? 2500 : 700); } };
-      window.addEventListener('message', onAck);
-      try { window.opener.postMessage({ type: 'lpb-topia', text: text }, '*'); } catch (e) {}
-      await sleep(1500); window.removeEventListener('message', onAck);
-      if (acked) return;
-    }
-    say((short ? '<b>' + short + ' class' + (short > 1 ? 'es are' : ' is') + ' missing students.</b> Close this and click Copy students again, or add them by hand.' +
-        ko('<b>' + short + '개 반에 빠진 학생이 있습니다.</b> 이 창을 닫고 학생 복사를 다시 누르거나 직접 추가하세요.')
-      : 'Read <b>' + buttons.length + '</b> classes and <b>' + total + '</b> students.' + ko('반 <b>' + buttons.length + '</b>개, 학생 <b>' + total + '</b>명을 읽었습니다.')) +
-      '<div style="font-size:12.5px;margin:6px 0 2px;opacity:.9">' + report.join('<br>') + '</div>' +
-      '<button id="ntg-copy" style="margin-top:10px;padding:8px 14px;border:0;border-radius:6px;background:#FBEDC5;color:#7A1701;font-weight:bold;cursor:pointer">Copy for name tags · 이름표용 복사</button> ' +
-      '<button id="ntg-x" style="margin-top:10px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#FBEDC5;cursor:pointer">Close · 닫기</button>' +
-      '<div style="font-size:10.5px;margin-top:8px;opacity:.55">Name Tag Generator by Joseph McLaren</div>');
-    D.getElementById('ntg-x').onclick = function () { box.remove(); };
-    D.getElementById('ntg-copy').onclick = function () {
-      var ok = function () { say('Copied. Go to the Lesson Planner or name tag tool, click the paste box and press <b>Ctrl+V</b>.' + ko('복사했습니다. 레슨 플래너나 이름표 도구로 가서 붙여 넣기 칸을 누르고 <b>Ctrl+V</b>를 누르세요.')); setTimeout(function () { box.remove(); }, 6000); };
-      var fallback = function () {
-        var ta = D.createElement('textarea');
-        ta.value = text; ta.style.cssText = 'position:fixed;left:-9999px;top:0;user-select:text';
-        D.body.appendChild(ta); ta.select();
-        var done = false; try { done = D.execCommand('copy'); } catch (e) {}
-        ta.remove();
-        if (done) ok(); else say('Copying was blocked by the browser. Please try the button again.' + ko('브라우저가 복사를 막았습니다. 버튼을 다시 눌러 주세요.'));
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback();
-    };
-  })();
-}
+/* ---------- TOPIA attendance page: teachers copy students with TOPIA Helper (Class-tools) ----------
+   Its "Copy students" gives text that starts with #TOPIA-NAMETAGS, the same as the old Copy students bookmark,
+   so lists from either still paste in. One paste per day (Mon, Tue...) adds that weekday. */
+const TOPIA_HELPER = 'https://disconnekted.github.io/Class-tools/topia-helper.html';
 
 /* ---------- TOPIA Syllabus page (진도와 과제): "Copy syllabus" bookmark ----------
    Reads every lesson (회차) of the class and subject chosen on the page from TOPIA, using the page's own sign-in.
@@ -2250,13 +2081,6 @@ function copySyllabusBookmarklet() {
   }, function () { say('Could not read the syllabus. Refresh the page and try again.' + ko('계획표를 읽지 못했습니다. 새로고침 후 다시 시도하세요.')); close(6000); });
 }
 const SYL_BOOKMARK = 'javascript:' + encodeURIComponent('(' + copySyllabusBookmarklet.toString() + ')()');
-const BOOKMARK = 'javascript:' + encodeURIComponent('(' + copyStudentsBookmarklet.toString() + ')()');
-$('#bookmarklet').href = BOOKMARK;
-$('#bookmarkCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(BOOKMARK); $('#bookmarkCopy').textContent = 'Copied'; }
-  catch { const ta = document.createElement('textarea'); ta.value = BOOKMARK; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); $('#bookmarkCopy').textContent = 'Copied'; } catch {} ta.remove(); }
-});
-
 const T_COLS = {
   eng: [/영문\s*이름|영어\s*이름|영문\s*명|영어\s*명/, /eng(lish)?\.?\s*name/i, /^english$/i, /^(student\s*)?name$/i],
   kor: [/한글\s*이름|국문\s*이름|한국\s*이름|korean/i, /^(학생\s*)?(이름|성명|학생명)$/],
@@ -2310,7 +2134,7 @@ let topiaDays = {};
 $('#topiaPaste').addEventListener('input', () => topiaImport($('#topiaPaste').value.trim(), true));
 function topiaImport(text, auto){
   if (!text) return false;
-  if (!text.startsWith('#TOPIA-NAMETAGS')) return msg('#topiaMsg', 'warn', 'That isn’t from the Copy students bookmark. Click it on the TOPIA Attendance page, then Copy, then paste here.');
+  if (!text.startsWith('#TOPIA-NAMETAGS')) return msg('#topiaMsg', 'warn', 'That isn’t a TOPIA class list. On the TOPIA Attendance page click TOPIA Helper, then Copy students, then Copy for name tags, and paste here.');
   const got = parseTopia(text);
   if (!got.size) return void msg('#topiaMsg', 'bad', 'No classes found in what you pasted.');
   // each pasted day adds its weekday; classes from earlier pastes are kept
@@ -2333,7 +2157,7 @@ function topiaImport(text, auto){
 }
 
 /* Korean / English page text. Only the page's own words change; form contents stay as they are. */
-const KO = {"No class list? Copy your classes from the TOPIA Attendance page": "학생 명단이 없나요? TOPIA 출석 페이지에서 반 정보를 가져오세요", "Paste here (Ctrl+V)": "여기에 붙여넣기 (Ctrl+V)", "Or copy the bookmark code": "또는 북마크 코드 복사", "Copied": "복사됨", "e.g. V3": "예: V3", "e.g. 15:50-16:45": "예: 15:50-16:45", "e.g. Speech": "예: Speech", "Choose a file": "파일 선택", "+ Add a level": "+ 레벨 추가", "Add Korean names, e.g. Daniel (권도윤)": "한글 이름 함께 표시 (예: Daniel (권도윤))", "Build forms": "양식 만들기", "Check and download": "확인 및 다운로드", "Check the time, room and subject for each class. Days are guessed from the class code (m = Mon/Wed, t = Tue/Thu). Upload a screenshot of your attendance schedule to fill times and rooms automatically. These settings are remembered on this device for next time.": "반별 시간, 교실, 과목을 확인하세요. 요일은 반 코드로 추정합니다 (m = 월/수, t = 화/목). 출석부 시간표 사진을 올리면 시간과 교실이 자동으로 채워집니다. 이 설정은 이 기기에 저장되어 다음에도 사용됩니다.", "Class": "반", "Lesson": "수업 내용", "In class": "수업 활동", "Previous lesson’s homework": "지난 수업 숙제", "Homework": "숙제", "Class list": "학생 명단", "Course name on form": "양식에 들어갈 과정명", "Dates": "날짜", "Day # of first lesson": "첫 수업 Day 번호", "Days": "요일", "Download all": "모두 다운로드", "Download": "다운로드", "Remove": "삭제", "Try again": "다시 시도", "Add": "추가", "Added": "추가됨", "Not found": "찾지 못함", "Looking": "찾는 중", "Pick subject": "과목 선택", "Edit anything before downloading. “Download all” saves one .zip that opens into a folder for each day.": "다운로드 전에 자유롭게 수정하세요. “모두 다운로드”는 날짜별 폴더가 들어 있는 .zip 파일 하나로 저장합니다.", "Find all": "모두 찾기", "Find for all my classes": "내 모든 반 찾기", "Find in Google Drive": "구글 드라이브에서 찾기", "First Day #": "첫 Day 번호", "First date": "시작 날짜", "Format": "파일 형식", "How to use this tool": "사용법 안내", "The Lesson Planner fills in your “Extra Class Request” forms for every class and every day, and gathers the book pages, tests and answer keys each lesson needs. Set it up once (about 10 minutes); after that each week takes a few clicks.": "레슨 플래너는 모든 반, 모든 수업일의 “Extra Class Request” 양식을 자동으로 채우고, 수업마다 필요한 교재 페이지·시험지·정답지를 모아 줍니다. 처음 한 번만 설정하면(약 10분) 그다음부터는 매주 몇 번의 클릭으로 끝납니다.", "The first time": "처음 사용할 때", "Every week after that": "그다음 주부터는 매주", "Open the page, choose the B Course folder, click “Next week”, “Build forms”, then “Download all”. Your classes are remembered and the Day # carries on by itself.": "페이지를 열고 B Course 폴더를 고른 뒤 “다음 주” → “양식 만들기” → “모두 다운로드”. 반 정보는 저장되어 있고 Day 번호도 자동으로 이어집니다.", "Good to know": "알아 두면 좋은 점", "How to use (step by step)": "사용 방법 (단계별 안내)", "Hide this guide": "안내 닫기", "Classes": "반 정보", "On the TOPIA Attendance page, click the “Copy students” bookmark, then paste here (or upload the class list .xlsx). Type your name and keep “Remember my classes” ticked.": "TOPIA 출석 페이지에서 “Copy students” 북마크를 누른 뒤 여기에 붙여넣으세요(또는 학생 명단 .xlsx 업로드). 이름을 입력하고 “기억하기”를 체크해 두세요.", "Syllabi": "계획표", "Click “Choose B Course folder” and pick the unzipped “06. B Course” folder. Each class’s syllabus, books and tests are found there. Nothing is uploaded.": "“B Course 폴더 선택”을 누르고 압축을 푼 “06. B Course” 폴더를 고르세요. 반별 계획표, 교재, 시험지를 그 폴더에서 찾습니다. 파일은 어디에도 올라가지 않습니다.", "Schedule": "시간표", "Check each class’s days, time, room and subject. You can upload a screenshot of your schedule to fill them in.": "반별 요일, 시간, 교실, 과목을 확인하세요. 시간표 사진을 올리면 자동으로 채워집니다.", "Dates": "날짜", "Click “This week” or “Next week”, enter the syllabus Day # of the first Mon/Wed and Tue/Thu lesson, then click “Build forms”.": "“이번 주” 또는 “다음 주”를 누르고, 월/수 반과 화/목 반의 첫 수업 Day 번호를 입력한 뒤 “양식 만들기”를 누르세요.", "Check and download": "확인 및 다운로드", "Choose English or 한국어, tick what to include (plans, book pages, tests and worksheets, answer keys), check the cards, then click “Download all”. You get one .zip with a folder for each day.": "English 또는 한국어를 고르고 포함할 항목(계획서, 교재 페이지, 시험·활동지, 정답지)을 체크한 뒤 카드를 확인하고 “모두 다운로드”를 누르세요. 날짜별 폴더가 든 .zip 파일 하나로 저장됩니다.", "Anything on a card can be changed before downloading, including the score table columns.": "다운로드 전에 카드의 모든 내용(점수표 항목 포함)을 고칠 수 있습니다.", "Pages that need a reading passage come with the passage. Brainstorming pages come filled with idea prompts.": "본문이 필요한 페이지에는 본문이 함께 들어가고, Brainstorming 페이지에는 아이디어가 채워집니다.", "If a book isn’t found, click “Choose PDF” once; it’s remembered on this computer.": "교재를 찾지 못하면 “PDF 선택”을 한 번만 누르세요. 이 컴퓨터에 저장됩니다.", "“Save setup” makes a file you can give another teacher. It never includes student names.": "“설정 저장”으로 다른 선생님께 줄 파일을 만듭니다. 학생 이름은 들어가지 않습니다.", "Lesson Planner · made by Joseph McLaren": "레슨 플래너 · 제작 Joseph McLaren", "Upload the class list spreadsheet (.xlsx), or copy your classes from TOPIA below. Only the English and Korean names are used, never sent anywhere. Tick “Remember” and next time your classes are already here.": "학생 명단 엑셀 파일(.xlsx)을 올리거나 아래에서 TOPIA 반 정보를 가져오세요. 영문·한글 이름만 사용하며 어디에도 전송하지 않습니다. “기억하기”를 체크하면 다음에도 반 정보가 그대로 있습니다.", "Score table columns": "점수표 항목", "Remember my classes on this device": "이 기기에 내 반 기억하기", "Forget": "지우기", "Courses and books": "과정 및 교재", "Plan language": "계획서 언어", "Lesson plan language:": "수업 계획서 언어:", "Translating the plans into Korean…": "계획서를 한국어로 번역하는 중…", "Last date": "마지막 날짜", "Lesson Planner": "레슨 플래너", "Next week": "다음 주", "This week": "이번 주", "No list yet": "아직 명단 없음", "None added": "추가된 계획표 없음", "One PDF of everything (to print)": "전체를 PDF 하나로 (인쇄용)", "Or upload from this device:": "또는 이 기기에서 올리기:", "Room": "교실", "Schedule": "시간표", "Schedule pictures (also finds the syllabi)": "시간표 사진 (계획표도 자동으로 찾음)", "Search Drive": "드라이브 검색", "Semester": "학기", "Students": "학생 수", "Subject": "과목", "Level": "레벨", "Syllabi": "계획표 (Syllabus)", "Syllabus": "계획표", "Time": "시간", "Use": "사용", "Word (.docx)": "워드 (.docx)", "Word + PDF": "워드 + PDF", "None": "없음", "Turn a class list, a schedule and your syllabi into filled “Extra Class Request” forms, one per class per day. Student names are written in English with the Korean name next to it. Phone numbers, schools and bus stops are never used.": "학생 명단, 시간표, 계획표로 반별·날짜별 “Extra Class Request” 양식을 자동으로 채웁니다. 학생 이름은 영어 이름 옆에 한글 이름을 함께 씁니다. 전화번호, 학교, 정류장은 사용하지 않습니다.", "Upload the class list spreadsheet (.xlsx). Only the English and Korean name columns are used. The file stays in your browser and is never stored or sent anywhere.": "학생 명단 엑셀 파일(.xlsx)을 올리세요. 영문 이름과 한글 이름 열만 사용합니다. 파일은 브라우저 안에만 있고 어디에도 저장되거나 전송되지 않습니다.", "When you upload your schedule pictures in Step 3, Claude reads each class's level and subject from them and finds the syllabus in the school's Google Drive. You can also type all your levels and subjects here and search them in one go. Syllabi Claude has read are saved on this device, so next time they’re ready straight away. If you keep a Drive folder named “Lesson Plan Syllabi”, it’s checked first. You can also search Drive by file name or upload a file (PDF, Word, Excel or a photo). Claude reads the day-by-day table once, then matches each class to its syllabus. You can change the match in Step 3.": "3단계에서 시간표 사진을 올리면 Claude가 반별 레벨과 과목을 읽고 학원 구글 드라이브에서 계획표를 찾습니다. 여기에 레벨과 과목을 모두 입력해 한 번에 찾을 수도 있습니다. 한 번 읽은 계획표는 이 기기에 저장되어 다음에는 바로 사용됩니다. 드라이브에 “Lesson Plan Syllabi” 폴더가 있으면 먼저 확인합니다. 파일 이름으로 드라이브를 검색하거나 파일(PDF, 워드, 엑셀, 사진)을 직접 올릴 수도 있습니다. 반과 계획표 연결은 3단계에서 바꿀 수 있습니다.", "Pick the date range and the syllabus Day number of the first lesson in that range, for Mon/Wed and for Tue/Thu classes. For example, if the first Monday is Day 5, that Wednesday becomes Day 6. Use “First Day #” in Step 3 for a class that is on a different day.": "날짜 범위와 그 기간 첫 수업의 계획표 Day 번호를 고르세요. 예를 들어 첫 월요일이 Day 5이면 그 주 수요일은 Day 6이 됩니다. 진도가 다른 반은 3단계의 “첫 Day 번호”에 입력하세요.", "Your classes appear here after you upload the class list in Step 1.": "1단계에서 학생 명단을 올리면 반 목록이 여기에 나타납니다.", "Your name (the “From” teacher)": "내 이름 (“From” 선생님)", "e.g. Joseph": "예: Joseph", "e.g. V3B, syllabi, class log": "예: V3B, syllabi, class log", "Setup file": "설정 파일", "Save setup": "설정 저장", "Load setup": "설정 불러오기", "Share your schedule, levels and the syllabi Claude has read with another teacher. No student names are included.": "시간표, 레벨, Claude가 읽은 계획표를 다른 선생님과 공유합니다. 학생 이름은 포함되지 않습니다.", "Day numbers": "Day 번호 확인", "Searching your Drive…": "드라이브에서 찾는 중…", "Reading": "읽는 중", "Could not read": "읽지 못함", "Include:": "포함:", "Lesson plans": "수업 계획서", "Book pages from the syllabus": "계획표에 나온 교재 페이지", "Book pages": "교재 페이지", "Only the pages each day’s syllabus lists are cut out of the books, e.g. Student Book p.6-11 and Workbook p.5-6. Each class’s pages are in “Book pages” on its card, where you can change them. Books are looked for next to the syllabus in Google Drive. A book that is too big to fetch from Drive here can be chosen from your computer instead, and it’s remembered on this device.": "날짜별 계획표에 나온 페이지만 교재에서 잘라냅니다 (예: Student Book p.6-11, Workbook p.5-6). 반별 페이지는 각 카드의 “교재 페이지”에서 바꿀 수 있습니다. 교재는 구글 드라이브에서 계획표와 같은 폴더를 먼저 찾습니다. 드라이브에서 가져오기에 너무 큰 교재는 컴퓨터에서 선택하면 되고, 이 기기에 저장됩니다.", "Ready": "준비됨", "Needs file": "파일 필요", "Choose PDF": "PDF 선택", "Change": "변경", "Open in Drive": "드라이브에서 열기", "Fetching": "가져오는 중", "Checking pages": "페이지 확인 중", "Build the forms in Step 4 first.": "먼저 4단계에서 양식을 만드세요.", "None of the built forms list book pages.": "만든 양식에 교재 페이지가 없습니다.", "Tests and worksheets": "시험, 활동지", "Answer keys": "정답지", "Choose B Course folder": "B Course 폴더 선택", "Pick the unzipped “06. B Course” folder on this computer (or the folder that holds all its unzipped parts). Files are read in your browser; nothing is uploaded.": "이 컴퓨터에서 압축을 푼 “06. B Course” 폴더(또는 여러 부분이 모두 들어 있는 폴더)를 고르세요. 파일은 브라우저 안에서만 읽고, 어디에도 올리지 않습니다.", "Each class gets a “materials” folder with what that day’s syllabus row names: book pages (plus the reading passage that comprehension questions, organizers and summaries are about), Review, Project and Monthly Test files, and the day’s Voca Test page. Answer keys are cut to the day’s unit. Slides and audio are never included.": "각 반에 “materials” 폴더가 생기고 그날 계획표에 나온 자료가 들어갑니다: 교재 페이지(이해 문제·오거나이저·요약에 필요한 본문 포함), Review·Project·Monthly Test 파일, 그날의 Voca Test 페이지. 정답지는 그날 유닛만 잘라 넣습니다. 슬라이드와 음원 파일은 넣지 않습니다.", "Found": "찾음", "This course isn’t in the folder you picked.": "고른 폴더에 이 과정이 없습니다.", "Tick at least one thing to include.": "포함할 항목을 하나 이상 고르세요.", "Find syllabi for my classes": "내 반 계획표 찾기", "Other ways: search Google Drive or upload a syllabus": "다른 방법: 구글 드라이브 검색 또는 계획표 올리기", "Fastest: choose the unzipped B Course folder on this computer. Each class’s syllabus is found there by its level and subject, and Step 5 takes the books and tests from the same folder. Files are read in your browser; nothing is uploaded. Without the folder, syllabi are looked for in Google Drive. Syllabi Claude has read are saved on this device, so next time they’re ready straight away.": "가장 빠른 방법: 이 컴퓨터에서 압축을 푼 B Course 폴더를 고르세요. 반별 레벨과 과목으로 계획표를 찾고, 5단계에서 같은 폴더의 교재와 시험지를 가져옵니다. 파일은 브라우저 안에서만 읽고 어디에도 올리지 않습니다. 폴더가 없으면 구글 드라이브에서 찾습니다. 한 번 읽은 계획표는 이 기기에 저장됩니다.", "Pick the “06. B Course” folder, or the folder that holds all its unzipped parts.": "“06. B Course” 폴더 또는 압축을 푼 부분들이 모두 들어 있는 폴더를 고르세요.", "Find in Google Drive by file name": "파일 이름으로 구글 드라이브에서 찾기", "Upload from this device (PDF, Word, Excel or a photo):": "이 기기에서 올리기 (PDF, 워드, 엑셀, 사진):", "No course folder chosen yet. Books can still be found in Google Drive or chosen one by one.": "아직 과정 폴더를 고르지 않았습니다. 교재는 구글 드라이브에서 찾거나 하나씩 고를 수 있습니다.", "First Day # · Mon/Wed classes": "첫 Day 번호 · 월/수 반", "First Day # · Tue/Thu classes": "첫 Day 번호 · 화/목 반"};
+const KO = {"One time only: set up TOPIA Helper, one bookmark for all the TOPIA tools.": "처음 한 번만: TOPIA 도구를 모두 담은 북마크 TOPIA Helper를 설정하세요.", "Set up TOPIA Helper": "TOPIA Helper 설정", "On the TOPIA Attendance page for a day, click TOPIA Helper in the bookmarks bar, then Copy students. It never presses Save.": "TOPIA 출석 페이지에서 북마크바의 TOPIA Helper를 누르고 학생 복사를 누르세요. 저장은 절대 누르지 않습니다.", "Click “Copy for name tags” in the red box, then paste below (Ctrl+V). Do it once on a Monday page and once on a Tuesday page to get all your classes with their days, times, rooms and subjects.": "빨간 상자에서 “이름표용 복사”를 누른 뒤 아래에 붙여 넣으세요 (Ctrl+V). 월요일 페이지와 화요일 페이지에서 한 번씩 하면 모든 반의 요일, 시간, 교실, 과목을 가져옵니다.", "That isn’t a TOPIA class list. On the TOPIA Attendance page click TOPIA Helper, then Copy students, then Copy for name tags, and paste here.": "TOPIA 반 명단이 아닙니다. TOPIA 출석 페이지에서 TOPIA Helper → 학생 복사 → 이름표용 복사를 누른 뒤 여기에 붙여 넣으세요.", "No class list? Copy your classes from the TOPIA Attendance page": "학생 명단이 없나요? TOPIA 출석 페이지에서 반 정보를 가져오세요", "Paste here (Ctrl+V)": "여기에 붙여넣기 (Ctrl+V)", "Or copy the bookmark code": "또는 북마크 코드 복사", "Copied": "복사됨", "e.g. V3": "예: V3", "e.g. 15:50-16:45": "예: 15:50-16:45", "e.g. Speech": "예: Speech", "Choose a file": "파일 선택", "+ Add a level": "+ 레벨 추가", "Add Korean names, e.g. Daniel (권도윤)": "한글 이름 함께 표시 (예: Daniel (권도윤))", "Build forms": "양식 만들기", "Check and download": "확인 및 다운로드", "Check the time, room and subject for each class. Days are guessed from the class code (m = Mon/Wed, t = Tue/Thu). Upload a screenshot of your attendance schedule to fill times and rooms automatically. These settings are remembered on this device for next time.": "반별 시간, 교실, 과목을 확인하세요. 요일은 반 코드로 추정합니다 (m = 월/수, t = 화/목). 출석부 시간표 사진을 올리면 시간과 교실이 자동으로 채워집니다. 이 설정은 이 기기에 저장되어 다음에도 사용됩니다.", "Class": "반", "Lesson": "수업 내용", "In class": "수업 활동", "Previous lesson’s homework": "지난 수업 숙제", "Homework": "숙제", "Class list": "학생 명단", "Course name on form": "양식에 들어갈 과정명", "Dates": "날짜", "Day # of first lesson": "첫 수업 Day 번호", "Days": "요일", "Download all": "모두 다운로드", "Download": "다운로드", "Remove": "삭제", "Try again": "다시 시도", "Add": "추가", "Added": "추가됨", "Not found": "찾지 못함", "Looking": "찾는 중", "Pick subject": "과목 선택", "Edit anything before downloading. “Download all” saves one .zip that opens into a folder for each day.": "다운로드 전에 자유롭게 수정하세요. “모두 다운로드”는 날짜별 폴더가 들어 있는 .zip 파일 하나로 저장합니다.", "Find all": "모두 찾기", "Find for all my classes": "내 모든 반 찾기", "Find in Google Drive": "구글 드라이브에서 찾기", "First Day #": "첫 Day 번호", "First date": "시작 날짜", "Format": "파일 형식", "How to use this tool": "사용법 안내", "The Lesson Planner fills in your “Extra Class Request” forms for every class and every day, and gathers the book pages, tests and answer keys each lesson needs. Set it up once (about 10 minutes); after that each week takes a few clicks.": "레슨 플래너는 모든 반, 모든 수업일의 “Extra Class Request” 양식을 자동으로 채우고, 수업마다 필요한 교재 페이지·시험지·정답지를 모아 줍니다. 처음 한 번만 설정하면(약 10분) 그다음부터는 매주 몇 번의 클릭으로 끝납니다.", "The first time": "처음 사용할 때", "Every week after that": "그다음 주부터는 매주", "Open the page, choose the B Course folder, click “Next week”, “Build forms”, then “Download all”. Your classes are remembered and the Day # carries on by itself.": "페이지를 열고 B Course 폴더를 고른 뒤 “다음 주” → “양식 만들기” → “모두 다운로드”. 반 정보는 저장되어 있고 Day 번호도 자동으로 이어집니다.", "Good to know": "알아 두면 좋은 점", "How to use (step by step)": "사용 방법 (단계별 안내)", "Hide this guide": "안내 닫기", "Classes": "반 정보", "On the TOPIA Attendance page, click the “Copy students” bookmark, then paste here (or upload the class list .xlsx). Type your name and keep “Remember my classes” ticked.": "TOPIA 출석 페이지에서 “Copy students” 북마크를 누른 뒤 여기에 붙여넣으세요(또는 학생 명단 .xlsx 업로드). 이름을 입력하고 “기억하기”를 체크해 두세요.", "Syllabi": "계획표", "Click “Choose B Course folder” and pick the unzipped “06. B Course” folder. Each class’s syllabus, books and tests are found there. Nothing is uploaded.": "“B Course 폴더 선택”을 누르고 압축을 푼 “06. B Course” 폴더를 고르세요. 반별 계획표, 교재, 시험지를 그 폴더에서 찾습니다. 파일은 어디에도 올라가지 않습니다.", "Schedule": "시간표", "Check each class’s days, time, room and subject. You can upload a screenshot of your schedule to fill them in.": "반별 요일, 시간, 교실, 과목을 확인하세요. 시간표 사진을 올리면 자동으로 채워집니다.", "Dates": "날짜", "Click “This week” or “Next week”, enter the syllabus Day # of the first Mon/Wed and Tue/Thu lesson, then click “Build forms”.": "“이번 주” 또는 “다음 주”를 누르고, 월/수 반과 화/목 반의 첫 수업 Day 번호를 입력한 뒤 “양식 만들기”를 누르세요.", "Check and download": "확인 및 다운로드", "Choose English or 한국어, tick what to include (plans, book pages, tests and worksheets, answer keys), check the cards, then click “Download all”. You get one .zip with a folder for each day.": "English 또는 한국어를 고르고 포함할 항목(계획서, 교재 페이지, 시험·활동지, 정답지)을 체크한 뒤 카드를 확인하고 “모두 다운로드”를 누르세요. 날짜별 폴더가 든 .zip 파일 하나로 저장됩니다.", "Anything on a card can be changed before downloading, including the score table columns.": "다운로드 전에 카드의 모든 내용(점수표 항목 포함)을 고칠 수 있습니다.", "Pages that need a reading passage come with the passage. Brainstorming pages come filled with idea prompts.": "본문이 필요한 페이지에는 본문이 함께 들어가고, Brainstorming 페이지에는 아이디어가 채워집니다.", "If a book isn’t found, click “Choose PDF” once; it’s remembered on this computer.": "교재를 찾지 못하면 “PDF 선택”을 한 번만 누르세요. 이 컴퓨터에 저장됩니다.", "“Save setup” makes a file you can give another teacher. It never includes student names.": "“설정 저장”으로 다른 선생님께 줄 파일을 만듭니다. 학생 이름은 들어가지 않습니다.", "Lesson Planner · made by Joseph McLaren": "레슨 플래너 · 제작 Joseph McLaren", "Upload the class list spreadsheet (.xlsx), or copy your classes from TOPIA below. Only the English and Korean names are used, never sent anywhere. Tick “Remember” and next time your classes are already here.": "학생 명단 엑셀 파일(.xlsx)을 올리거나 아래에서 TOPIA 반 정보를 가져오세요. 영문·한글 이름만 사용하며 어디에도 전송하지 않습니다. “기억하기”를 체크하면 다음에도 반 정보가 그대로 있습니다.", "Score table columns": "점수표 항목", "Remember my classes on this device": "이 기기에 내 반 기억하기", "Forget": "지우기", "Courses and books": "과정 및 교재", "Plan language": "계획서 언어", "Lesson plan language:": "수업 계획서 언어:", "Translating the plans into Korean…": "계획서를 한국어로 번역하는 중…", "Last date": "마지막 날짜", "Lesson Planner": "레슨 플래너", "Next week": "다음 주", "This week": "이번 주", "No list yet": "아직 명단 없음", "None added": "추가된 계획표 없음", "One PDF of everything (to print)": "전체를 PDF 하나로 (인쇄용)", "Or upload from this device:": "또는 이 기기에서 올리기:", "Room": "교실", "Schedule": "시간표", "Schedule pictures (also finds the syllabi)": "시간표 사진 (계획표도 자동으로 찾음)", "Search Drive": "드라이브 검색", "Semester": "학기", "Students": "학생 수", "Subject": "과목", "Level": "레벨", "Syllabi": "계획표 (Syllabus)", "Syllabus": "계획표", "Time": "시간", "Use": "사용", "Word (.docx)": "워드 (.docx)", "Word + PDF": "워드 + PDF", "None": "없음", "Turn a class list, a schedule and your syllabi into filled “Extra Class Request” forms, one per class per day. Student names are written in English with the Korean name next to it. Phone numbers, schools and bus stops are never used.": "학생 명단, 시간표, 계획표로 반별·날짜별 “Extra Class Request” 양식을 자동으로 채웁니다. 학생 이름은 영어 이름 옆에 한글 이름을 함께 씁니다. 전화번호, 학교, 정류장은 사용하지 않습니다.", "Upload the class list spreadsheet (.xlsx). Only the English and Korean name columns are used. The file stays in your browser and is never stored or sent anywhere.": "학생 명단 엑셀 파일(.xlsx)을 올리세요. 영문 이름과 한글 이름 열만 사용합니다. 파일은 브라우저 안에만 있고 어디에도 저장되거나 전송되지 않습니다.", "When you upload your schedule pictures in Step 3, Claude reads each class's level and subject from them and finds the syllabus in the school's Google Drive. You can also type all your levels and subjects here and search them in one go. Syllabi Claude has read are saved on this device, so next time they’re ready straight away. If you keep a Drive folder named “Lesson Plan Syllabi”, it’s checked first. You can also search Drive by file name or upload a file (PDF, Word, Excel or a photo). Claude reads the day-by-day table once, then matches each class to its syllabus. You can change the match in Step 3.": "3단계에서 시간표 사진을 올리면 Claude가 반별 레벨과 과목을 읽고 학원 구글 드라이브에서 계획표를 찾습니다. 여기에 레벨과 과목을 모두 입력해 한 번에 찾을 수도 있습니다. 한 번 읽은 계획표는 이 기기에 저장되어 다음에는 바로 사용됩니다. 드라이브에 “Lesson Plan Syllabi” 폴더가 있으면 먼저 확인합니다. 파일 이름으로 드라이브를 검색하거나 파일(PDF, 워드, 엑셀, 사진)을 직접 올릴 수도 있습니다. 반과 계획표 연결은 3단계에서 바꿀 수 있습니다.", "Pick the date range and the syllabus Day number of the first lesson in that range, for Mon/Wed and for Tue/Thu classes. For example, if the first Monday is Day 5, that Wednesday becomes Day 6. Use “First Day #” in Step 3 for a class that is on a different day.": "날짜 범위와 그 기간 첫 수업의 계획표 Day 번호를 고르세요. 예를 들어 첫 월요일이 Day 5이면 그 주 수요일은 Day 6이 됩니다. 진도가 다른 반은 3단계의 “첫 Day 번호”에 입력하세요.", "Your classes appear here after you upload the class list in Step 1.": "1단계에서 학생 명단을 올리면 반 목록이 여기에 나타납니다.", "Your name (the “From” teacher)": "내 이름 (“From” 선생님)", "e.g. Joseph": "예: Joseph", "e.g. V3B, syllabi, class log": "예: V3B, syllabi, class log", "Setup file": "설정 파일", "Save setup": "설정 저장", "Load setup": "설정 불러오기", "Share your schedule, levels and the syllabi Claude has read with another teacher. No student names are included.": "시간표, 레벨, Claude가 읽은 계획표를 다른 선생님과 공유합니다. 학생 이름은 포함되지 않습니다.", "Day numbers": "Day 번호 확인", "Searching your Drive…": "드라이브에서 찾는 중…", "Reading": "읽는 중", "Could not read": "읽지 못함", "Include:": "포함:", "Lesson plans": "수업 계획서", "Book pages from the syllabus": "계획표에 나온 교재 페이지", "Book pages": "교재 페이지", "Only the pages each day’s syllabus lists are cut out of the books, e.g. Student Book p.6-11 and Workbook p.5-6. Each class’s pages are in “Book pages” on its card, where you can change them. Books are looked for next to the syllabus in Google Drive. A book that is too big to fetch from Drive here can be chosen from your computer instead, and it’s remembered on this device.": "날짜별 계획표에 나온 페이지만 교재에서 잘라냅니다 (예: Student Book p.6-11, Workbook p.5-6). 반별 페이지는 각 카드의 “교재 페이지”에서 바꿀 수 있습니다. 교재는 구글 드라이브에서 계획표와 같은 폴더를 먼저 찾습니다. 드라이브에서 가져오기에 너무 큰 교재는 컴퓨터에서 선택하면 되고, 이 기기에 저장됩니다.", "Ready": "준비됨", "Needs file": "파일 필요", "Choose PDF": "PDF 선택", "Change": "변경", "Open in Drive": "드라이브에서 열기", "Fetching": "가져오는 중", "Checking pages": "페이지 확인 중", "Build the forms in Step 4 first.": "먼저 4단계에서 양식을 만드세요.", "None of the built forms list book pages.": "만든 양식에 교재 페이지가 없습니다.", "Tests and worksheets": "시험, 활동지", "Answer keys": "정답지", "Choose B Course folder": "B Course 폴더 선택", "Pick the unzipped “06. B Course” folder on this computer (or the folder that holds all its unzipped parts). Files are read in your browser; nothing is uploaded.": "이 컴퓨터에서 압축을 푼 “06. B Course” 폴더(또는 여러 부분이 모두 들어 있는 폴더)를 고르세요. 파일은 브라우저 안에서만 읽고, 어디에도 올리지 않습니다.", "Each class gets a “materials” folder with what that day’s syllabus row names: book pages (plus the reading passage that comprehension questions, organizers and summaries are about), Review, Project and Monthly Test files, and the day’s Voca Test page. Answer keys are cut to the day’s unit. Slides and audio are never included.": "각 반에 “materials” 폴더가 생기고 그날 계획표에 나온 자료가 들어갑니다: 교재 페이지(이해 문제·오거나이저·요약에 필요한 본문 포함), Review·Project·Monthly Test 파일, 그날의 Voca Test 페이지. 정답지는 그날 유닛만 잘라 넣습니다. 슬라이드와 음원 파일은 넣지 않습니다.", "Found": "찾음", "This course isn’t in the folder you picked.": "고른 폴더에 이 과정이 없습니다.", "Tick at least one thing to include.": "포함할 항목을 하나 이상 고르세요.", "Find syllabi for my classes": "내 반 계획표 찾기", "Other ways: search Google Drive or upload a syllabus": "다른 방법: 구글 드라이브 검색 또는 계획표 올리기", "Fastest: choose the unzipped B Course folder on this computer. Each class’s syllabus is found there by its level and subject, and Step 5 takes the books and tests from the same folder. Files are read in your browser; nothing is uploaded. Without the folder, syllabi are looked for in Google Drive. Syllabi Claude has read are saved on this device, so next time they’re ready straight away.": "가장 빠른 방법: 이 컴퓨터에서 압축을 푼 B Course 폴더를 고르세요. 반별 레벨과 과목으로 계획표를 찾고, 5단계에서 같은 폴더의 교재와 시험지를 가져옵니다. 파일은 브라우저 안에서만 읽고 어디에도 올리지 않습니다. 폴더가 없으면 구글 드라이브에서 찾습니다. 한 번 읽은 계획표는 이 기기에 저장됩니다.", "Pick the “06. B Course” folder, or the folder that holds all its unzipped parts.": "“06. B Course” 폴더 또는 압축을 푼 부분들이 모두 들어 있는 폴더를 고르세요.", "Find in Google Drive by file name": "파일 이름으로 구글 드라이브에서 찾기", "Upload from this device (PDF, Word, Excel or a photo):": "이 기기에서 올리기 (PDF, 워드, 엑셀, 사진):", "No course folder chosen yet. Books can still be found in Google Drive or chosen one by one.": "아직 과정 폴더를 고르지 않았습니다. 교재는 구글 드라이브에서 찾거나 하나씩 고를 수 있습니다.", "First Day # · Mon/Wed classes": "첫 Day 번호 · 월/수 반", "First Day # · Tue/Thu classes": "첫 Day 번호 · 화/목 반"};
 const KO_RE = [["^No English name on the list for: (.*)\\. Their Korean name is used instead\\.$", "영문 이름이 없는 학생: $1. 한글 이름을 대신 사용합니다."], ["^Day (\\d+) from (.*)$", "Day $1 · $2"], ["^(\\d+) of (\\d+) class(?:es)? (?:is|are) ready\\. Still missing: (.*)\\. You can still build; missing parts are left blank\\.$", "$2개 반 중 $1개 준비 완료. 빠진 항목: $3. 그래도 만들 수 있으며 빠진 부분은 비워 둡니다."], ["^All (\\d+) classes are ready\\.$", "$1개 반 모두 준비 완료."], ["^Both classes are ready\\.$", "두 반 모두 준비 완료."], ["^The class is ready\\.$", "반 준비 완료."], ["^Needs (.*)$", "필요: $1"], ["^(\\d+) class(?:es)? · (\\d+) students?$", "$1개 반 · 학생 $2명"], ["^(\\d+) added$", "$1개 추가됨"], ["^Saved · (\\d+) days$", "저장됨 · $1일"], ["^(\\d+) days$", "$1일"], ["^Built (\\d+) forms?\\. Scroll down to check them\\.$", "양식 $1개를 만들었습니다. 아래에서 확인하세요."], ["^(\\d+) forms? in (\\d+) day folders?, saved as “(.*)”\\.$", "양식 $1개, 날짜 폴더 $2개, “$3”(으)로 저장됩니다."], ["^(\\d+) students?: (.*)$", "학생 $1명: $2"]].map(([a, b]) => [new RegExp(a), b]);
 const originals = new WeakMap();
 let lang = 'en';
@@ -2568,10 +2392,9 @@ function smRender1(){
     const mine = state.classes.filter(c => smLevelOf(c.code) === sm.lv), rest = state.classes.filter(c => smLevelOf(c.code) !== sm.lv);
     const optOf = c => `<option value="${esc(c.code)}" ${c.code === sm.listCls ? 'selected' : ''}>${esc(keyOf(c.code))} · ${(c.names || []).length} ${T((c.names || []).length === 1 ? 'student' : 'students', '명')}</option>`;
     const opts = state.classes.length ? `<label class="wide">${T('Students', '학생')}<select id="smList"><option value="">${T('None', '선택 안 함')}</option>${mine.map(optOf).join('')}${rest.length ? `<optgroup label="${T('Other levels', '다른 레벨')}">${rest.map(optOf).join('')}</optgroup>` : ''}</select></label>` : '';
-    const topia = `<div class="wide sm-topia"><ol><li><span title="${T('The Copy students bookmark from the name tag tool works too.', '이름표 도구의 Copy students 북마크도 됩니다.')}">${T('One time only: drag the green <b>Copy students</b> button below onto your bookmarks bar (Ctrl+Shift+B shows the bar).', '처음 한 번만: <b>아래 초록색 Copy students 버튼</b>을 북마크바로 끌어다 놓으세요 (Ctrl+Shift+B로 북마크바 표시).')}</span><br><a id="smBookmark" href="${esc(BOOKMARK)}" onclick="return false" draggable="true" class="pill ok" style="text-decoration:none;cursor:grab" title="${T('Drag me to your bookmarks bar', '북마크바로 끌어다 놓으세요')}">Copy students</a>
-        <div class="bar" style="margin:6px 0 2px"><button type="button" class="small" id="smBmCopy" title="${T('If dragging doesn’t work: right-click the bookmarks bar, choose Add page, name it Copy students and paste into the URL box.', '끌어다 놓기가 안 되면: 북마크바를 마우스 오른쪽 버튼으로 눌러 페이지 추가를 고르고, 이름은 Copy students, URL 칸에는 붙여 넣으세요.')}">${T('Or copy the bookmark', '또는 북마크 복사')}</button></div></li>
-      <li>${T('Click <b>Open TOPIA Attendance</b>, then Copy students in the bookmarks bar. The classes come back here by themselves.', '<b>TOPIA 출석 열기</b>를 누른 뒤 북마크바의 Copy students를 누르세요. 반 정보가 자동으로 여기에 들어옵니다.')}<div class="bar" style="margin:6px 0 2px"><button type="button" class="small" data-topiaopen="att">${T('Open TOPIA Attendance', 'TOPIA 출석 열기')}</button></div></li>
-      <li>${T('Or click Copy in the red box on TOPIA and paste here:', '또는 TOPIA의 빨간 상자에서 Copy를 누르고 여기에 붙여 넣으세요:')}</li></ol>
+    const topia = `<div class="wide sm-topia"><ol><li><span title="${T('Copy students bookmarks you already have still work.', '이미 있는 Copy students 북마크도 그대로 됩니다.')}">${T('One time only: set up <b>TOPIA Helper</b>, one bookmark for all the TOPIA tools.', '처음 한 번만: TOPIA 도구를 모두 담은 북마크 <b>TOPIA Helper</b>를 설정하세요.')}</span><div class="bar" style="margin:6px 0 2px"><button type="button" class="small" data-helper="1">${T('Set up TOPIA Helper', 'TOPIA Helper 설정')}</button></div></li>
+      <li>${T('Click <b>Open TOPIA Attendance</b>, then TOPIA Helper in the bookmarks bar, then <b>Copy students</b>.', '<b>TOPIA 출석 열기</b>를 누른 뒤 북마크바의 TOPIA Helper를 누르고 <b>학생 복사</b>를 누르세요.')}<div class="bar" style="margin:6px 0 2px"><button type="button" class="small" data-topiaopen="att">${T('Open TOPIA Attendance', 'TOPIA 출석 열기')}</button></div></li>
+      <li>${T('Click <b>Copy for name tags</b> in the red box and paste here:', '빨간 상자에서 <b>이름표용 복사</b>를 누르고 여기에 붙여 넣으세요:')}</li></ol>
       <textarea id="smPaste" rows="2" placeholder="${T('Paste here (Ctrl+V)', '여기에 붙여넣기 (Ctrl+V)')}"></textarea><div class="hint" id="smPasteMsg">${esc(Array.isArray(sm.pasteMsg) ? T(...sm.pasteMsg) : sm.pasteMsg || '')}</div></div>`;
     const myc = state.classes.filter(c => smLevelOf(c.code));
     const folds = `<details class="sm-fold" ${myc.length ? '' : 'open'}><summary>${T(myc.length ? 'Update classes from TOPIA' : 'Get your classes from TOPIA', myc.length ? 'TOPIA에서 반 다시 가져오기' : 'TOPIA에서 내 반 가져오기')}</summary><div class="sm-form">${topia}</div></details>` + `<details class="sm-fold" ${sm.lv && !sm.listCls ? 'open' : ''}><summary>${T('Or pick a level', '또는 레벨 고르기')}${sm.lv && !sm.listCls ? ` · ${lvLabel(sm.lv)}` : ''}</summary>${SM_LEVELS.map(([L, en, ko, ids]) => `<div class="sm-group"><h3>${T(en, ko)}</h3><div class="sm-grid">${ids.map(id => `<button type="button" class="sm-btn" data-lv="${id}" aria-pressed="${sm.lv === id}">${lvLabel(id)}</button>`).join('')}</div></div>`).join('')}</details>`;
@@ -2761,7 +2584,7 @@ function smTakeStudents(txt){
       sm.pasteMsg = [`Got ${list.length} ${list.length === 1 ? 'class' : 'classes'} and ${n} ${n === 1 ? 'student' : 'students'}. Do the same on a day with your other classes (for example Tuesday) to add them.`, `반 ${list.length}개, 학생 ${n}명을 가져왔습니다. 다른 요일(예: 화요일) 반도 같은 방법으로 추가하세요.`];
       const mine = state.classes.filter(c => smLevelOf(c.code) === sm.lv);
       if (!sm.listCls && mine.length === 1) smPickClass(mine[0].code);
-    } else if (sm.pasteMsg && /isn’t from/.test(sm.pasteMsg)) sm.pasteMsg = ['That isn’t from the Copy students bookmark. Click it on the TOPIA Attendance page, then Copy, then paste here.', 'Copy students 북마크에서 복사한 내용이 아닙니다. TOPIA 출석 페이지에서 북마크를 누르고 Copy를 누른 뒤 여기에 붙여 넣으세요.'];
+    } else if (sm.pasteMsg && /isn’t a TOPIA/.test(sm.pasteMsg)) sm.pasteMsg = ['That isn’t a TOPIA class list. On the TOPIA Attendance page click TOPIA Helper, then Copy students, then Copy for name tags, and paste here.', 'TOPIA 반 명단이 아닙니다. TOPIA 출석 페이지에서 TOPIA Helper → 학생 복사 → 이름표용 복사를 누른 뒤 여기에 붙여 넣으세요.'];
     smRender();
 }
 function topiaSubjKey(name){
@@ -2957,12 +2780,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   if (b.dataset.pl) { sm.planLang = b.dataset.pl; smSave(); return smRender(); }
   if (b.dataset.fmt) { sm.fmt = b.dataset.fmt; smSave(); return smRender(); }
   if (b.id === 'smFolder') return $('#courseDir').click();
-  if (b.id === 'smBmCopy') {
-    const done = () => { b.textContent = T('Copied', '복사됨'); };
-    const fallback = () => { const ta = document.createElement('textarea'); ta.value = BOOKMARK; document.body.appendChild(ta); ta.select(); try { if (document.execCommand('copy')) done(); } catch {} ta.remove(); };
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(BOOKMARK).then(done, fallback); else fallback();
-    return;
-  }
+  if (b.dataset.helper) return void window.open(TOPIA_HELPER, '_blank', 'noopener');
   if (b.dataset.topiaopen) return openTopia(b.dataset.topiaopen);
   if (b.dataset.zoom != null) return smZoom(+b.dataset.zoom);
   if (b.dataset.icadd != null) {
