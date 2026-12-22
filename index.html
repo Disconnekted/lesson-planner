@@ -2319,7 +2319,10 @@ function dayExtras(f, s){
     else { const base = L.split('_')[0].trim(); if (base.length > 3 && hasWords(text, base)) pick = {}; }
     if (pick) out.push({ ...x, ...pick, ak });
   }
-  return out;
+  // a newer version (“Voca Test_V2”, “Voca Test_V2_AK”) replaces the older file of the same name
+  const ver = L => +((L.match(/_V(\d+)(?=_|$)/i) || [])[1] || 1), base = L => L.replace(/_V\d+(?=_|$)/i, '').toLowerCase(), best = new Map();
+  for (const x of out) best.set(base(x.label), Math.max(best.get(base(x.label)) || 0, ver(x.label)));
+  return out.filter(x => ver(x.label) === best.get(base(x.label)));
 }
 /* join text pieces that touch, so "Unit 1" + "0" reads as "Unit 10" */
 function pageText(items){
