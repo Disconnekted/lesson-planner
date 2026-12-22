@@ -1243,14 +1243,39 @@ async function formImageDraw(f){
   at(43, 255, 471, 32, L('Lesson', v.lesson));
   at(43, 286, 369, 35, '<b style="font-size:11px">' + lb('In Class') + '</b>', 'background:#d9d9d9;text-align:center;padding-top:5px');
   at(411, 286, 103, 35, '<b style="font-size:11px">' + lb('Finished') + '</b>', 'background:#d9d9d9;text-align:center;padding-top:5px');
-  const nIc = Math.max(1, v.ic.length), icH = 228 / nIc, icFont = nIc > 4 ? 11 : nIc > 3 ? 12 : 13;
+  /* In Class and homework boxes grow to fit their text; if the column would run off the page, the text gets a little smaller */
+  const nIc = Math.max(1, v.ic.length);
+  const icHtml = (j, fs) => `<span style="font-size:${fs}px;line-height:${nIc > 3 ? 1.2 : 1.35}">${esc(v.ic[j] || '')}</span>`;
+  const hwHtml = (label, list, fs) => '<b style="font-size:11px">' + lb(label) + '</b>' + list.map(h => `<div style="font-size:${fs}px;margin-top:2px">${esc(h)}</div>`).join('');
+  const meas = document.createElement('div');
+  meas.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;font-family:' + host.style.fontFamily;
+  document.body.appendChild(meas);
+  const need = (w, html, pad) => { meas.innerHTML = `<div style="box-sizing:border-box;width:${w}px;padding:${pad};border:1px solid #000">${html}</div>`; return Math.ceil(meas.firstChild.getBoundingClientRect().height) + 3; };
+  /* share a section's height: equal boxes while everything fits, otherwise each box gets what it needs plus an even share of any room left */
+  const share = (needs, defs, total) => {
+    if (needs.every((n, k) => n <= defs[k])) return defs;
+    const sum = needs.reduce((a, b) => a + b, 0), spare = Math.max(0, total - sum) / needs.length;
+    return needs.map(n => n + spare);
+  };
+  const icBase = nIc > 4 ? 11 : nIc > 3 ? 12 : 13, icPad = nIc > 4 ? '3px 8px' : '6px 8px';
+  let icHs, hwHs, icFont, hwFont;
+  try {
+    for (let step = 0; step <= 3; step++) {
+      icFont = Math.max(9, icBase - step); hwFont = Math.max(9, 12 - step);
+      icHs = share([...Array(nIc)].map((_, j) => need(369, icHtml(j, icFont), icPad)), Array(nIc).fill(228 / nIc), 228);
+      hwHs = share([need(471, hwHtml('Previous lesson’s homework', v.phw, hwFont), '6px 8px'), need(471, hwHtml('Homework', v.hw, hwFont), '6px 8px')], [96, 105], 201);
+      if (320 + icHs.reduce((a, b) => a + b, 0) + hwHs[0] + hwHs[1] <= 895) break;
+    }
+  } finally { meas.remove(); }
+  let y0 = 320;
   for (let j = 0; j < nIc; j++) {
-    const y = Math.round(320 + j * icH), h = Math.round(320 + (j + 1) * icH) - y + 1;
-    at(43, y, 369, h, `<span style="font-size:${icFont}px;line-height:${nIc > 3 ? 1.2 : 1.35}">${esc(v.ic[j] || '')}</span>`, nIc > 4 ? 'padding:3px 8px' : '');
+    const y = Math.round(y0), h = Math.round(y0 + icHs[j]) - y + 1; y0 += icHs[j];
+    at(43, y, 369, h, icHtml(j, icFont), nIc > 4 ? 'padding:3px 8px' : '');
     at(411, y, 103, h, `<span style="display:inline-block;width:12px;height:12px;border:1px solid #000;margin-top:${Math.max(4, Math.round(h / 2 - 13))}px"></span>`, 'text-align:center');
   }
-  at(43, 548, 471, 96, '<b style="font-size:11px">' + lb('Previous lesson’s homework') + '</b>' + v.phw.map(h => `<div style="font-size:12px;margin-top:2px">${esc(h)}</div>`).join(''));
-  at(43, 643, 471, 105, '<b style="font-size:11px">' + lb('Homework') + '</b>' + v.hw.map(h => `<div style="font-size:12px;margin-top:2px">${esc(h)}</div>`).join(''));
+  const yP = Math.round(y0), yH = Math.round(y0 + hwHs[0]) - 1, yE = Math.round(y0 + hwHs[0] + hwHs[1]) - 1;
+  at(43, yP, 471, yH - yP + 1, hwHtml('Previous lesson’s homework', v.phw, hwFont));
+  at(43, yH, 471, yE - yH, hwHtml('Homework', v.hw, hwFont));
   // right: names
   const hws = hwList(f), sw = scoreWidths(hws.length), cx = [662], cl = f.cols || {};
   sw.forEach(x => cx.push(cx[cx.length - 1] + x * 584 / 7639));
