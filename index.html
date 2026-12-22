@@ -41,6 +41,8 @@ button{font:700 14px var(--f-body);border-radius:6px;padding:8px 14px;cursor:poi
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button:disabled{opacity:.5;cursor:not-allowed}
 button.small{padding:4px 9px;font-size:12.5px}
+#undoBar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9000;display:flex;gap:12px;align-items:center;max-width:calc(100vw - 24px);padding:8px 8px 8px 14px;background:var(--sheet);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.18);font-size:14px}
+#undoBar[hidden]{display:none}
 input[type=file]::file-selector-button{font:700 13px var(--f-body);border:1px solid var(--line);border-radius:6px;padding:5px 10px;margin-right:8px;background:var(--sheet);color:var(--ink);cursor:pointer}
 label.btnlike{font:700 12.5px var(--f-body);border-radius:6px;padding:4px 9px;cursor:pointer;border:1px solid var(--line);background:var(--sheet);color:var(--ink);white-space:nowrap}
 label.btnlike:focus-within{outline:2px solid var(--accent)}
@@ -323,6 +325,7 @@ body:not(.simple) .simp{display:none!important}
   <footer class="credit">Lesson Planner · made by Joseph McLaren</footer>
 </div>
 
+<div id="undoBar" role="status" hidden><span id="undoMsg"></span><button type="button" class="small primary" id="undoBtn">Undo</button></div>
 <script>
 /* Lesson Planner — Joseph McLaren */
 const CREATOR = 'Joseph McLaren', MADE_WITH = 'Lesson Planner by Joseph McLaren';
@@ -679,7 +682,12 @@ function saveAutoRows(){ const s = loadSaved(); s.autoRows = autoRows().filter(r
   $('#autoRows').innerHTML = [...saved, ...Array(Math.max(1, 3 - saved.length)).fill({})].map(autoRowHtml).join('');
 }
 $('#autoAdd').addEventListener('click', () => { $('#autoRows').insertAdjacentHTML('beforeend', autoRowHtml()); $('#autoRows .autorow:last-child .aLv').focus(); });
-$('#autoRows').addEventListener('click', e => { const b = e.target.closest('.aDel'); if (!b) return; b.closest('.autorow').remove(); if (!$('#autoRows .autorow')) $('#autoRows').innerHTML = autoRowHtml(); saveAutoRows(); });
+$('#autoRows').addEventListener('click', e => {
+  const b = e.target.closest('.aDel'); if (!b) return;
+  const row = b.closest('.autorow'), next = row.nextElementSibling; row.remove();
+  const blank = !$('#autoRows .autorow'); if (blank) $('#autoRows').innerHTML = autoRowHtml(); saveAutoRows();
+  offerUndo(T('Level removed.', '레벨을 뺐습니다.'), () => { if (blank) $('#autoRows').innerHTML = ''; $('#autoRows').insertBefore(row, next && next.isConnected ? next : null); saveAutoRows(); });
+});
 $('#autoRows').addEventListener('change', saveAutoRows);
 $('#autoForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1556,13 +1564,15 @@ function skippedNote(skipped){ return skipped.size ? ` No book file yet for ${[.
 $('#out').addEventListener('click', async e => {
   const ob = e.target.closest('[data-offdel],[data-offadd],[data-icdel]');
   if (ob) {
-    const f = state.forms[+ob.closest('.card[data-i]').dataset.i];
+    const i = +ob.closest('.card[data-i]').dataset.i, f = state.forms[i];
+    if (ob.dataset.icdel != null || ob.dataset.offdel) offerFormUndo(state.forms, i, () => renderForms());
     if (ob.dataset.icdel != null) f.ic.splice(+ob.dataset.icdel, 1); else setOff(f, ob.dataset.offdel || ob.dataset.offadd, !!ob.dataset.offdel);
     renderForms(); return;
   }
   const hb = e.target.closest('[data-hwadd],[data-hwdel]');
   if (hb) {
     const i = +hb.closest('.card[data-i]').dataset.i, f = state.forms[i], l = [...hwEdit(f)];
+    if (hb.dataset.hwdel != null) offerFormUndo(state.forms, i, () => renderForms(), true);
     if (hb.dataset.hwdel != null) l.splice(+hb.dataset.hwdel, 1); else if (l.length < HW_MAX) l.push('');
     hwSet(f, l); renderForms(); return;
   }
@@ -3256,7 +3266,7 @@ $('#smPrint').addEventListener('click', () => smDownload([...sm.batch, smSnap()]
 $('#smSet').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.setopen != null) return smOpenSet(+b.dataset.setopen);
-  if (b.dataset.setdel != null) { sm.batch.splice(+b.dataset.setdel, 1); return smRender(); }
+  if (b.dataset.setdel != null) { const k = +b.dataset.setdel, x = sm.batch.splice(k, 1)[0]; offerUndo(T('Plan taken out of the set.', '계획서를 묶음에서 뺐습니다.'), () => { sm.batch.splice(Math.min(k, sm.batch.length), 0, x); smRender(); }); return smRender(); }
   if (b.id === 'smSetDl') return smDownload(sm.batch);
 });
 for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e => {
@@ -3266,7 +3276,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   if (b.dataset.subj) { if (sm.subj !== b.dataset.subj) { sm.subj = b.dataset.subj; const nx = sm.next[smKey()]; sm.days = nx && smSyl(sm.lv, sm.subj)?.d[nx] ? [nx] : []; } smSave(); return smGo(2); }
   if (b.dataset.src) { if ((sm.src || 'built') !== b.dataset.src) { sm.src = b.dataset.src; sm.days = []; smSave(); } return smRender(); }
   if (b.dataset.day) { const d = +b.dataset.day; sm.days = sm.days.includes(d) ? sm.days.filter(x => x !== d) : [...sm.days, d]; return smRender(); }
-  if (b.id === 'smClear') { sm.days = []; return smRender(); }
+  if (b.id === 'smClear') { const was = sm.days; sm.days = []; if (was.length) offerUndo(T('Days cleared.', 'Day 선택을 지웠습니다.'), () => { sm.days = was; smRender(); }); return smRender(); }
   if (b.dataset.wd) { const d = +b.dataset.wd, w = smWeek(); sm.week = w.includes(d) ? w.filter(x => x !== d) : [...w, d].sort(); smSave(); return smRender(); }
   if (b.dataset.pl) { sm.planLang = b.dataset.pl; smSave(); return smRender(); }
   if (b.dataset.fmt) { sm.fmt = b.dataset.fmt; smSave(); return smRender(); }
@@ -3284,17 +3294,19 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
     return;
   }
   if (b.dataset.icdel != null) {
-    const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; f.ic.splice(+b.dataset.icdel, 1); smRender();
+    const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; offerFormUndo(sm.forms, i, () => { sm.editOpen = true; smRender(); }); f.ic.splice(+b.dataset.icdel, 1); smRender();
     return;
   }
   if (b.dataset.offdel || b.dataset.offadd) {
     const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; if (!f) return;
+    if (b.dataset.offdel) offerFormUndo(sm.forms, i, () => { sm.editOpen = true; smRender(); });
     setOff(f, b.dataset.offdel || b.dataset.offadd, !!b.dataset.offdel); sm.editOpen = true; smRender();
     return;
   }
   if (b.dataset.hwadd != null || b.dataset.hwdel != null) {
     const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; if (!f) return;
     const l = [...hwEdit(f)];
+    if (b.dataset.hwdel != null) offerFormUndo(sm.forms, i, () => { sm.editOpen = true; smRender(); }, true);
     if (b.dataset.hwdel != null) l.splice(+b.dataset.hwdel, 1); else if (l.length < HW_MAX) l.push('');
     hwSet(f, l); sm.editOpen = true; smRender();
     if (b.dataset.hwadd != null) $(`#smCards .card[data-i="${i}"] [data-hwc="${l.length - 1}"]`)?.focus();
@@ -3347,6 +3359,31 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('change', e =
 });
 $('#smCard').addEventListener('toggle', e => { if (e.target.id === 'smEdit') sm.editOpen = e.target.open; }, true);
 
+/* Undo: after something is deleted or cleared, a bar at the bottom offers Undo for a few seconds (Ctrl+Z works too, outside text boxes) */
+let undoFn = null, undoT = 0;
+function offerUndo(msg, fn, ms = 10000){ undoFn = fn; $('#undoMsg').textContent = msg; $('#undoBtn').textContent = T('Undo', '되돌리기'); $('#undoBar').hidden = false; clearTimeout(undoT); undoT = setTimeout(undoClear, ms); }
+function undoClear(){ undoFn = null; clearTimeout(undoT); $('#undoBar').hidden = true; }
+function undoRun(){ const fn = undoFn; undoClear(); if (fn) fn(); }
+/* a plan card before a box or column is deleted; Undo puts the whole card back as it was */
+function offerFormUndo(list, i, redraw, col){
+  const before = structuredClone(list[i]);
+  offerUndo(col ? T('Column deleted.', '칸을 삭제했습니다.') : T('Box deleted.', '칸을 삭제했습니다.'), () => { if (list[i]) { list[i] = before; redraw(); } });
+}
+$('#undoBtn').addEventListener('click', undoRun);
+document.addEventListener('keydown', e => {
+  if (!undoFn || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+  if (e.target.closest?.('input,textarea,select,[contenteditable]')) return; /* text boxes keep their own undo */
+  e.preventDefault(); undoRun();
+});
+const RESET_UNDO = 'lp.undoReset';
+{
+  let r = null; try { r = JSON.parse(sessionStorage.getItem(RESET_UNDO) || 'null'); sessionStorage.removeItem(RESET_UNDO); } catch {}
+  if (r && Date.now() - r.at < 120000) offerUndo(T('Cleared for the next teacher.', '다음 선생님을 위해 지웠습니다.'), () => {
+    try { for (const [k, v] of Object.entries(r.keys)) v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {}
+    location.reload();
+  }, 30000);
+}
+
 /* "Start over" for the next teacher on a shared computer: clears names, classes, plans and the Day memory; keeps syllabi, translations and book files */
 let resetArm = 0;
 function resetLabel(){ $('#resetBtn').textContent = resetArm ? T('Click again to clear', '한 번 더 누르면 지웁니다') : T('Start over', '새로 시작'); }
@@ -3354,6 +3391,8 @@ $('#resetBtn').addEventListener('click', () => {
   if (!resetArm) { resetArm = setTimeout(() => { resetArm = 0; resetLabel(); }, 4000); return resetLabel(); }
   clearTimeout(resetArm);
   try {
+    /* kept in this tab only (sessionStorage), so Undo works right after the reload but the next teacher's new tab can't bring it back */
+    try { sessionStorage.setItem(RESET_UNDO, JSON.stringify({ at: Date.now(), keys: Object.fromEntries([SM_STORE, LIST_STORE, STORE].map(k => [k, localStorage.getItem(k)])) })); } catch {}
     for (const k of [SM_STORE, LIST_STORE]) localStorage.removeItem(k);
     const v = loadSaved(); for (const k of ['teacher', 'classes', 'dayStart', 'dayStart2', 'autoRows']) delete v[k];
     localStorage.setItem(STORE, JSON.stringify(v));
