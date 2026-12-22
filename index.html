@@ -21,15 +21,8 @@
   --f-display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --f-body:"Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
   --f-mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme:light;
 }
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --paper:#13161d; --sheet:#1b1f28; --ink:#e7e9ee; --muted:#a2a9b8; --line:#323846;
-  --accent:#e0795f; --accent-ink:#1b0e0a; --accent-soft:#3a211b;
-  --ok:#6cc596; --ok-soft:#173226; --warn:#e3b55a; --warn-soft:#352a12; --bad:#f08a7d; --bad-soft:#3a1c19; color-scheme:dark}}
-:root[data-theme="dark"]{
-  --paper:#13161d; --sheet:#1b1f28; --ink:#e7e9ee; --muted:#a2a9b8; --line:#323846;
-  --accent:#e0795f; --accent-ink:#1b0e0a; --accent-soft:#3a211b;
-  --ok:#6cc596; --ok-soft:#173226; --warn:#e3b55a; --warn-soft:#352a12; --bad:#f08a7d; --bad-soft:#3a1c19; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--f-body)}
 .wrap{max-width:1080px;margin:0 auto;padding-block:28px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:20px}
@@ -88,7 +81,7 @@ td .code{font:500 13px var(--f-mono);white-space:nowrap}
 .icrow{display:flex;gap:4px}.icrow input{flex:1;min-width:0}.icdel{padding:2px 8px}
 .sm-plan .addbox{margin-top:4px;padding:3px 10px;font-size:13px}
 .card textarea.note{resize:vertical;min-height:0}
-.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.icrow.hwc{margin-bottom:4px}
 .card .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700}
 .card .names{font-size:12.5px;color:var(--muted)}
 .example{opacity:.85}
@@ -1071,13 +1064,13 @@ function hwCheck(prev, row){
   const testToday = !!row?.vocaTest || (row?.inClass || []).some(i => /\btest\b|\bMT\b|monthly/i.test(i.title));
   const out = [];
   for (const h of prev?.homework || []) {
-    const t = String(h).replace(/^\d+\.\s*/, '').trim(), pg = t.match(/(Student Book|Workbook|Practice Note)\s*(?:[a-z\-]+\s+)?(pp?\.\s*[\d,\-–~ ]*\d)/i);
+    const t = String(h).replace(/^\d+\.\s*/, '').trim(), pg = t.match(/(Student Book|Workbook|Practice Note)[\s,]*(?:[a-z\-]+\s+)?(pp?\.\s*[\d,\-–~ ]*\d)/i);
     const bk = pg ? `${{ 'student book': 'SB', workbook: 'WB', 'practice note': 'PN' }[pg[1].toLowerCase()]} ${pg[2].replace(/\s+/g, '')}` : '';
     let x = '';
     if (/must be distributed|^unit \d+$/i.test(t)) continue;
     if (/test rewriting|rewriting/i.test(t)) x = bk ? bk + ' rewrite' : 'Test rewrite';
     else if (/^(online voca|shadowing|study for|test prep)|voca test prep/i.test(t)) { if (testToday) continue; x = /shadowing/i.test(t) ? 'Shadowing' : /online voca/i.test(t) ? 'Online voca' : 'Test prep'; }
-    else if (/e-?book/i.test(t)) x = 'e-Book';
+    else if (/\be-?book/i.test(t)) x = 'e-Book';
     else if (/first draft/i.test(t)) x = 'First draft';
     else if (/brainstorm/i.test(t)) x = 'Brainstorm';
     else if (/circle keywords/i.test(t)) x = bk ? bk + ' keywords' : 'Keywords';
@@ -1096,12 +1089,20 @@ function hwCheck(prev, row){
   }
   return out.slice(0, 3).map(x => x.length > 22 ? x.slice(0, 22).replace(/[\s,]+\S*$/, '') : x).join(' / ');
 }
-/* one H/W column per homework task (up to 3); the other columns give up a little room */
-const hwList = f => String(f.cols?.hw || '').split(/\s+\/\s+/).map(x => x.trim()).filter(Boolean).slice(0, 3);
-function scoreWidths(n){
-  if (n < 2) return [568, 1843, 1228, 1040, 1458, 1502];
-  const each = Math.floor((7639 - 568 - 1300 - 980 - 1220 - 1000) / n);
-  return [568, 1300, 980, ...Array(n).fill(each), 1220, 1000];
+/* one H/W column per homework task (up to 3); the other columns give up a little room.
+   cols.hwl is the list as edited on the card (a deleted column is gone from it); an empty list means no homework column at all */
+const HW_MAX = 3;
+const hwEdit = f => Array.isArray(f.cols?.hwl) ? f.cols.hwl : String(f.cols?.hw || '').split(/\s+\/\s+/).map(x => x.trim()).filter(Boolean).slice(0, HW_MAX);
+const hwList = f => hwEdit(f).map(x => String(x).trim()).filter(Boolean).slice(0, HW_MAX);
+const hwNone = f => Array.isArray(f.cols?.hwl) && !f.cols.hwl.length;
+function hwSet(f, list){ f.cols = f.cols || {}; f.cols.hwl = list.slice(0, HW_MAX); f.cols.hw = list.map(x => String(x).trim()).filter(Boolean).join(' / '); }
+/* widths in twips; the score table is 7004 wide so the plan side of the page can be wider */
+const SCORE_W = 7004, PLAN_W = 8300, COL_GAP = 400;
+function scoreWidths(n, none){
+  const w = none ? [568, 2363, 1748, 1458, 1502] : n < 2 ? [568, 1843, 1228, 1040, 1458, 1502] : [568, 1560, 900, ...Array(n).fill(Math.floor((7639 - 568 - 1560 - 900 - 1100 - 950) / n)), 1100, 950];
+  const sum = w.reduce((a, b) => a + b, 0), out = w.map(x => Math.floor(x * SCORE_W / sum));
+  out[1] += SCORE_W - out.reduce((a, b) => a + b, 0);
+  return out;
 }
 function lessonCols(row, prev){
   const hw = hwCheck(prev, row);
@@ -1118,18 +1119,21 @@ function fileName(f){ return `${f.key}_Lesson_Plan_${tagOf(f)}.docx`; }
 
 const IC_MAX = 6; /* In Class boxes: 3 by default, teachers can add up to 6 */
 function cardHtml(f, i, example){
-  const dis = example ? 'disabled' : '';
+  const dis = example ? 'disabled' : '', tr = example ? en => en : T; /* the example card is drawn before T exists */
   return `<div class="card ${example ? 'example' : ''}" data-i="${i}">
     <div class="top"><b>${esc(f.key)}</b>${example ? '<span class="badge">Example</span>' : document.body.classList.contains('simple') && sm.forms.length < 2 ? '' : `<button class="small" data-dl="${i}">Download</button>`}</div>
     <div class="meta">${esc(f.date ? folderName(f.date) : f.day ? `Day ${f.day}` : '')} · ${esc(f.time || 'no time')} · Room ${esc(f.room || '–')} · ${esc(f.subject || 'no subject')}${f.sylName ? `<br>Day ${f.day} from ${esc(f.sylName)}` : ''}</div>
     <span class="lbl">Class</span><input ${dis} id="c${i}cls" data-k="cls" value="${esc(f.cls)}">
     <span class="lbl">Lesson</span><textarea ${dis} class="note" id="c${i}les" data-k="lesson" rows="2">${esc(f.lesson)}</textarea>
+    <span class="lbl">${tr('Previous lesson’s homework', '지난 수업 숙제')}</span><textarea title="One per line"  ${dis} id="c${i}phw" data-k="phw" rows="2">${esc((f.phw || []).join('\n'))}</textarea>
     <span class="lbl">In class</span>
     ${f.ic.map((r, j) => `<div class="ic"><div class="icrow"><input ${dis} id="c${i}t${j}" data-ic="${j}" data-p="title" value="${esc(r.title)}" placeholder="p.43 Activity">${!example && f.ic.length > 1 ? `<button type="button" class="small icdel" data-icdel="${j}" aria-label="${T('Remove this box', '이 칸 빼기')}" title="${T('Remove this box', '이 칸 빼기')}">✕</button>` : ''}</div><textarea ${dis} class="note" id="c${i}n${j}" data-ic="${j}" data-p="note" rows="2" placeholder="Short note">${esc(r.note)}</textarea></div>`).join('')}
     ${!example && f.ic.length < IC_MAX ? `<button type="button" class="small" data-icadd="${i}">${T('+ Add a box', '+ 칸 추가')}</button>` : ''}
-    <span class="lbl">Previous lesson’s homework</span><textarea title="One per line"  ${dis} id="c${i}phw" data-k="phw" rows="2">${esc((f.phw || []).join('\n'))}</textarea>
-    <span class="lbl">Homework</span><textarea title="One per line"  ${dis} id="c${i}hw" data-k="hw" rows="3">${esc(f.hw.join('\n'))}</textarea>
-    <span class="lbl">Score table columns</span><div class="cols3"><input ${dis} id="c${i}cH" data-col="hw" value="${esc(f.cols?.hw || '')}" placeholder="H/W checked" title="One column per task: split tasks with /"><input ${dis} id="c${i}c3" data-col="c3" value="${esc(f.cols?.c3 || '')}" placeholder="Column 3"><input ${dis} id="c${i}c4" data-col="c4" value="${esc(f.cols?.c4 || '')}" placeholder="Column 4"></div>
+    <span class="lbl">${tr('Today’s homework', '오늘 숙제')}</span><textarea title="One per line"  ${dis} id="c${i}hw" data-k="hw" rows="3">${esc(f.hw.join('\n'))}</textarea>
+    <span class="lbl">${tr('Homework check columns', '숙제 확인 칸')}</span>
+    ${hwEdit(f).map((h, k) => `<div class="icrow hwc"><input ${dis} id="c${i}h${k}" data-hwc="${k}" value="${esc(h)}" placeholder="${tr('e.g. WB p.12-13', '예: WB p.12-13')}" title="${tr('Heading of this homework column', '이 숙제 칸의 제목')}">${example ? '' : `<button type="button" class="small icdel" data-hwdel="${k}" aria-label="${T('Delete this column', '이 칸 삭제')}" title="${T('Delete this column', '이 칸 삭제')}">✕</button>`}</div>`).join('') || `<div class="hint">${hwNone(f) ? tr('No homework column.', '숙제 칸 없음') : tr('One “H/W” column.', '“숙제” 칸 하나')}</div>`}
+    ${!example && hwEdit(f).length < HW_MAX ? `<button type="button" class="small" data-hwadd="${i}">${T('+ Add a column', '+ 칸 추가')}</button>` : ''}
+    <span class="lbl">${tr('Other score columns', '다른 점수 칸')}</span><div class="cols2"><input ${dis} id="c${i}c3" data-col="c3" value="${esc(f.cols?.c3 || '')}" placeholder="Column 3"><input ${dis} id="c${i}c4" data-col="c4" value="${esc(f.cols?.c4 || '')}" placeholder="Column 4"></div>
     <span class="lbl">Book pages</span><input ${dis} id="c${i}mat" data-k="mat" value="${esc(f.mat || '')}" placeholder="Student Book p.6-11; Workbook p.5-6">
     <div class="names">${f.names.length} ${f.names.length === 1 ? 'student' : 'students'}: ${esc(f.names.filter(Boolean).slice(0, 6).join(', '))}${f.names.length > 6 ? '…' : ''}</div>
   </div>`;
@@ -1154,7 +1158,8 @@ function renderForms(){
 $('#out').addEventListener('input', e => {
   const card = e.target.closest('.card[data-i]'); if (!card || card.classList.contains('example')) return;
   const f = state.forms[+card.dataset.i];
-  if (e.target.dataset.col) { f.cols = f.cols || {}; f.cols[e.target.dataset.col] = e.target.value.trim(); }
+  if (e.target.dataset.hwc) { const l = [...hwEdit(f)]; l[+e.target.dataset.hwc] = e.target.value; hwSet(f, l); }
+  else if (e.target.dataset.col) { f.cols = f.cols || {}; f.cols[e.target.dataset.col] = e.target.value.trim(); }
   else if (e.target.dataset.ic) f.ic[+e.target.dataset.ic][e.target.dataset.p] = e.target.value;
   else if (e.target.dataset.k === 'phw') f.phw = e.target.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
   else if (e.target.dataset.k === 'hw') f.hw = e.target.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
@@ -1227,7 +1232,7 @@ async function drawFast(host, scale){
 }
 async function formImageDraw(f){
   const v = formFields(f), logo = await logoUrl();
-  const rows = Math.max(14, f.names.length), rh = (734 - 49) / rows;
+  const rows = Math.max(14, f.names.length);
   const lb = t => f.ko ? (KO_FORM[t] ?? t) : t;
   const L = (label, val) => `<b style="font-size:11px">${lb(label)}:</b> <span style="font-size:13px">${esc(val || '')}</span>`;
   const box = 'border:1px solid #000;box-sizing:border-box;position:absolute;';
@@ -1235,57 +1240,68 @@ async function formImageDraw(f){
   host.style.cssText = 'position:fixed;left:-20000px;top:0;width:1287px;height:910px;background:#fff;color:#000;font-family:Arial,Helvetica,"Noto Sans KR","Malgun Gothic",sans-serif;';
   const cells = [];
   const at = (x, y, w, h, html, extra = '') => cells.push(`<div style="${box}left:${x}px;top:${y}px;width:${w}px;height:${h}px;padding:6px 8px;overflow:hidden;${extra}">${html}</div>`);
-  // left: class details
-  at(43, 80, 237, 53, L('Class', v.cls)); at(279, 80, 235, 53, L('Date', v.date) + '<br>' + L('Time', v.time));
-  at(43, 132, 237, 50, L('Classroom', v.room)); at(279, 132, 235, 50, L('Subject', v.subject));
-  at(43, 181, 471, 30, '<b style="font-size:11px">' + lb('Teachers') + '</b>', 'background:#d9d9d9;text-align:center;padding-top:3px');
-  at(43, 210, 237, 46, L('From', v.from)); at(279, 210, 235, 46, L('To', f.to || ''));
-  at(43, 255, 471, 32, L('Lesson', v.lesson));
-  at(43, 286, 369, 35, '<b style="font-size:11px">' + lb('In Class') + '</b>', 'background:#d9d9d9;text-align:center;padding-top:5px');
-  at(411, 286, 103, 35, '<b style="font-size:11px">' + lb('Finished') + '</b>', 'background:#d9d9d9;text-align:center;padding-top:5px');
-  /* In Class and homework boxes grow to fit their text; if the column would run off the page, the text gets a little smaller */
+  // left: class details (the plan side is wider than the score table)
+  const X = 43, LW = 634, HL = 317, FW = 103, ICW = LW - FW + 1;
+  const head = (y, h, label, x = X, w = LW) => at(x, y, w, h, '<b style="font-size:11px">' + lb(label) + '</b>', `background:#d9d9d9;text-align:center;padding-top:${Math.max(3, Math.round(h / 2 - 8))}px`);
+  at(X, 80, HL, 53, L('Class', v.cls)); at(X + HL - 1, 80, LW - HL + 1, 53, L('Date', v.date) + '<br>' + L('Time', v.time));
+  at(X, 132, HL, 50, L('Classroom', v.room)); at(X + HL - 1, 132, LW - HL + 1, 50, L('Subject', v.subject));
+  head(181, 30, 'Teachers');
+  at(X, 210, HL, 46, L('From', v.from)); at(X + HL - 1, 210, LW - HL + 1, 46, L('To', f.to || ''));
+  /* previous homework above the plan, today's homework below it; every box grows to fit its text and, if the column would run off the page, the text gets a little smaller */
   const nIc = Math.max(1, v.ic.length);
   const icHtml = (j, fs) => `<span style="font-size:${fs}px;line-height:${nIc > 3 ? 1.2 : 1.35}">${esc(v.ic[j] || '')}</span>`;
-  const hwHtml = (label, list, fs) => '<b style="font-size:11px">' + lb(label) + '</b>' + list.map(h => `<div style="font-size:${fs}px;margin-top:2px">${esc(h)}</div>`).join('');
+  const hwHtml = (list, fs) => list.map(h => `<div style="font-size:${fs}px;margin-top:1px">${esc(h)}</div>`).join('');
   const meas = document.createElement('div');
   meas.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;font-family:' + host.style.fontFamily;
   document.body.appendChild(meas);
   const need = (w, html, pad) => { meas.innerHTML = `<div style="box-sizing:border-box;width:${w}px;padding:${pad};border:1px solid #000">${html}</div>`; return Math.ceil(meas.firstChild.getBoundingClientRect().height) + 3; };
-  /* share a section's height: equal boxes while everything fits, otherwise each box gets what it needs plus an even share of any room left */
-  const share = (needs, defs, total) => {
-    if (needs.every((n, k) => n <= defs[k])) return defs;
-    const sum = needs.reduce((a, b) => a + b, 0), spare = Math.max(0, total - sum) / needs.length;
-    return needs.map(n => n + spare);
-  };
+  const lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })());
+  at(X, 255, LW, lesH, L('Lesson', v.lesson));
+  const HH = 26, y1 = 255 + lesH - 1, start = y1 + HH + 35 + HH - 2, target = 820 - start, room = 895 - start;
   const icBase = nIc > 4 ? 11 : nIc > 3 ? 12 : 13, icPad = nIc > 4 ? '3px 8px' : '6px 8px';
-  let icHs, hwHs, icFont, hwFont;
+  const defs = [80, ...Array(nIc).fill(250 / nIc), 116].map(d => d * Math.max(0.8, target / 446));
+  let hs, icFont, hwFont;
   try {
     for (let step = 0; step <= 3; step++) {
       icFont = Math.max(9, icBase - step); hwFont = Math.max(9, 12 - step);
-      icHs = share([...Array(nIc)].map((_, j) => need(369, icHtml(j, icFont), icPad)), Array(nIc).fill(228 / nIc), 228);
-      hwHs = share([need(471, hwHtml('Previous lesson’s homework', v.phw, hwFont), '6px 8px'), need(471, hwHtml('Homework', v.hw, hwFont), '6px 8px')], [96, 105], 201);
-      if (320 + icHs.reduce((a, b) => a + b, 0) + hwHs[0] + hwHs[1] <= 895) break;
+      const needs = [need(LW, hwHtml(v.phw, hwFont), '5px 8px'), ...[...Array(nIc)].map((_, j) => need(ICW, icHtml(j, icFont), icPad)), need(LW, hwHtml(v.hw, hwFont), '5px 8px')];
+      if (needs.every((n, k) => n <= defs[k])) { hs = defs; break; }
+      const sum = needs.reduce((a, b) => a + b, 0), spare = Math.max(0, target - sum) / needs.length;
+      hs = needs.map(n => n + spare);
+      if (sum <= room) break;
     }
   } finally { meas.remove(); }
-  let y0 = 320;
+  let y = y1;
+  head(y, HH, 'Previous lesson’s homework'); y += HH - 1;
+  at(X, y, LW, Math.round(hs[0]), hwHtml(v.phw, hwFont), 'padding:5px 8px'); y += Math.round(hs[0]) - 1;
+  head(y, 35, 'In Class', X, ICW); head(y, 35, 'Finished', X + ICW - 1, FW); y += 34;
+  let y0 = y;
   for (let j = 0; j < nIc; j++) {
-    const y = Math.round(y0), h = Math.round(y0 + icHs[j]) - y + 1; y0 += icHs[j];
-    at(43, y, 369, h, icHtml(j, icFont), nIc > 4 ? 'padding:3px 8px' : '');
-    at(411, y, 103, h, `<span style="display:inline-block;width:12px;height:12px;border:1px solid #000;margin-top:${Math.max(4, Math.round(h / 2 - 13))}px"></span>`, 'text-align:center');
+    const yy = Math.round(y0), h = Math.round(y0 + hs[j + 1]) - yy + 1; y0 += hs[j + 1];
+    at(X, yy, ICW, h, icHtml(j, icFont), nIc > 4 ? 'padding:3px 8px' : '');
+    at(X + ICW - 1, yy, FW, h, `<span style="display:inline-block;width:12px;height:12px;border:1px solid #000;margin-top:${Math.max(4, Math.round(h / 2 - 13))}px"></span>`, 'text-align:center');
   }
-  const yP = Math.round(y0), yH = Math.round(y0 + hwHs[0]) - 1, yE = Math.round(y0 + hwHs[0] + hwHs[1]) - 1;
-  at(43, yP, 471, yH - yP + 1, hwHtml('Previous lesson’s homework', v.phw, hwFont));
-  at(43, yH, 471, yE - yH, hwHtml('Homework', v.hw, hwFont));
+  y = Math.round(y0);
+  head(y, HH, 'Today’s homework'); y += HH - 1;
+  at(X, y, LW, Math.round(hs[nIc + 1]), hwHtml(v.hw, hwFont), 'padding:5px 8px');
   // right: names
-  const hws = hwList(f), sw = scoreWidths(hws.length), cx = [662], cl = f.cols || {};
-  sw.forEach(x => cx.push(cx[cx.length - 1] + x * 584 / 7639));
+  const hws = hwList(f), none = hwNone(f), sw = scoreWidths(hws.length, none), cx = [X + LW + 31], cl = f.cols || {};
+  sw.forEach(x => cx.push(cx[cx.length - 1] + x * (1244 - cx[0]) / SCORE_W));
   for (let i = 0; i < cx.length; i++) cx[i] = Math.round(cx[i]);
-  const heads = ['', 'Name', 'Attendance', ...(hws.length > 1 ? hws.map(h => `<span style="font-size:10px;line-height:1.1;display:block">${esc(h)}</span><span style="font-size:10px">(<b>O,△,X</b>)</span>`) : hws.length ? hws.map(h => `${lb('H/W<br>(<b>O,△,X</b>)').replace('<br>', ' ')}<br><span style="font-size:9px;line-height:1.05;display:block">${esc(h)}</span>`) : [lb('H/W<br>(<b>O,△,X</b>)')]), lb('Participation'), lb('Word Test')];
+  const heads = ['', 'Name', 'Attendance', ...(none ? [] : hws.length > 1 ? hws.map(h => `<span style="font-size:10px;line-height:1.1;display:block">${esc(h)}</span><span style="font-size:10px">(<b>O,△,X</b>)</span>`) : hws.length ? hws.map(h => `${lb('H/W<br>(<b>O,△,X</b>)').replace('<br>', ' ')}<br><span style="font-size:9px;line-height:1.05;display:block">${esc(h)}</span>`) : [lb('H/W<br>(<b>O,△,X</b>)')]), lb('Participation'), lb('Word Test')];
   const n3 = heads.length - 2;
   if (cl.c3) heads[n3] = esc(cl.c3); if (cl.c4) heads[n3 + 1] = esc(cl.c4);
-  heads.forEach((t, i) => { const small = /<br>/.test(t) || t.replace(/<[^>]+>/g, '').length > 12; at(cx[i], 73, cx[i + 1] - cx[i] + 1, 50, `<span style="font-size:${small ? 12 : 14}px;line-height:1.15">${t}</span>`, 'text-align:center;padding:' + (small ? '3px 3px' : '12px 3px')); });
+  /* headings never get cut off: the heading row grows (and the name rows share what is left) */
+  const small = t => /<br>/.test(t) || t.replace(/<[^>]+>/g, '').length > 9;
+  const headHtml = t => `<span style="font-size:${small(t) ? 12 : 14}px;line-height:1.15">${t}</span>`;
+  let hh = 50;
+  { const m = document.createElement('div'); m.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;font-family:' + host.style.fontFamily; document.body.appendChild(m);
+    try { heads.forEach((t, i) => { if (!small(t)) return; m.innerHTML = `<div style="box-sizing:border-box;width:${cx[i + 1] - cx[i] + 1}px;padding:3px 3px;border:1px solid #000;text-align:center;overflow-wrap:break-word">${headHtml(t)}</div>`; hh = Math.max(hh, Math.ceil(m.firstChild.getBoundingClientRect().height) + 2); }); } finally { m.remove(); } }
+  hh = Math.min(hh, 90);
+  const rTop = 73 + hh - 1, rH = (807 - rTop) / rows;
+  heads.forEach((t, i) => at(cx[i], 73, cx[i + 1] - cx[i] + 1, hh, `<div>${headHtml(t)}</div>`, 'text-align:center;overflow-wrap:break-word;padding:3px 3px;display:flex;align-items:center;justify-content:center'));
   for (let r = 0; r < rows; r++) {
-    const y = Math.round(122 + r * rh), h = Math.round(122 + (r + 1) * rh) - y;
+    const y = Math.round(rTop + r * rH), h = Math.round(rTop + (r + 1) * rH) - y;
     heads.forEach((_, i) => at(cx[i], y, cx[i + 1] - cx[i] + 1, h + 1, i === 0 ? `<span style="font-size:14px">${r + 1}.</span>` : i === 1 ? `<span style="font-size:${rows > 14 ? 13 : 15}px">${esc(f.names[r] || '')}</span>` : ''));
   }
   host.innerHTML = (logo ? `<img src="${logo}" style="position:absolute;left:55px;top:45px;height:31px">` : '') +
@@ -1301,6 +1317,14 @@ async function formImageDraw(f){
     const canvas = await html2canvas(host, { scale: 1.6, backgroundColor: '#ffffff', logging: false, width: 1287, height: 910 });
     return canvas.toDataURL('image/jpeg', 0.92);
   } finally { host.remove(); }
+}
+/* single line spacing for every paragraph in a piece of Word XML (any spacing it had is replaced, so it is never doubled) */
+function singleSpacing(x){
+  return x.replace(/<w:pPr>([\s\S]*?)<\/w:pPr>/g, (_, inner) => {
+    inner = inner.replace(/<w:spacing\b[^>]*\/>/g, '');
+    inner = /<w:pStyle\b[^>]*\/>/.test(inner) ? inner.replace(/(<w:pStyle\b[^>]*\/>)/, '$1<w:spacing w:line="240" w:lineRule="auto"/>') : '<w:spacing w:line="240" w:lineRule="auto"/>' + inner;
+    return `<w:pPr>${inner}</w:pPr>`;
+  });
 }
 async function buildDocx(f){
   await libsReady;
@@ -1338,31 +1362,47 @@ async function buildDocx(f){
   }
   f.ic.forEach((r, j) => { v[`IC${j+1}T`] = r.title; v[`IC${j+1}D`] = r.note ? (r.title ? ' – ' : '') + r.note : ''; });
   {
+    /* previous homework goes above the plan and today's homework below it, each under a grey heading like "Teachers" */
+    const strip = r => r.replace(/ w14:(paraId|textId)="[^"]*"/g, '');
+    const ti = xml.indexOf('>Teachers</w:t>'), teach = strip(xml.slice(xml.lastIndexOf('<w:tr ', ti), xml.indexOf('</w:tr>', ti) + 7));
+    const headRow = label => teach.replace('>Teachers</w:t>', `>${label}</w:t>`);
     const i = xml.indexOf('{{HW1}}'), rs = xml.lastIndexOf('<w:tr ', i), re = xml.indexOf('</w:tr>', i) + 7;
-    const row = xml.slice(rs, re).replace(/ w14:(paraId|textId)="[^"]*"/g, '');
-    const prev = row.replace('>Homework</w:t>', '>Previous lesson’s homework</w:t>').replace(/\{\{HW(\d)\}\}/g, '{{PHW$1}}').replace('w:val="2600"', 'w:val="1250"');
-    xml = xml.slice(0, rs) + prev + xml.slice(rs, re).replace('w:val="2600"', 'w:val="1350"') + xml.slice(re);
+    /* the homework box without its own label line */
+    const body = strip(xml.slice(rs, re)).replace(/<w:p>(?:(?!<\/w:p>)[\s\S])*?>Homework<\/w:t>[\s\S]*?<\/w:p>/, '').replace(/<w:p [^>]*>(?:(?!<\/w:p>)[\s\S])*?>Homework<\/w:t>[\s\S]*?<\/w:p>/, '');
+    /* single line spacing inside the homework boxes so long lists stay on the page */
+    const tight = singleSpacing;
+    const today = headRow('Today’s homework') + tight(body).replace('w:val="2600"', 'w:val="1100"');
+    const prev = headRow('Previous lesson’s homework') + tight(body).replace(/\{\{HW(\d)\}\}/g, '{{PHW$1}}').replace('w:val="2600"', 'w:val="800"');
+    xml = xml.slice(0, rs) + today + xml.slice(re);
+    const ci = xml.indexOf('>In Class<'), cs = xml.lastIndexOf('<w:tr ', ci);
+    xml = xml.slice(0, cs) + prev + xml.slice(cs);
+    /* the plan side of the page is wider than the score table */
+    const t1 = xml.indexOf('<w:tbl>'), t1e = xml.indexOf('</w:tbl>', t1), k = PLAN_W / 6157;
+    xml = xml.slice(0, t1) + xml.slice(t1, t1e).replace(/(<w:(?:gridCol|tcW|tblW) w:w=")(\d+)"/g, (_, a, n) => `${a}${Math.round(+n * k)}"`) + xml.slice(t1e);
+    xml = xml.replace(/<w:cols w:num="2" w:space="\d+"\/>/, `<w:cols w:num="2" w:space="${COL_GAP}" w:equalWidth="0"><w:col w:w="${PLAN_W}" w:space="${COL_GAP}"/><w:col w:w="${16838 - 1134 - PLAN_W - COL_GAP}"/></w:cols>`);
   }
   for (let j = 0; j < 5; j++) v[`PHW${j+1}`] = (f.phw || [])[j] ? '• ' + f.phw[j].replace(/^[•\-]\s*/, '') : '';
   for (let j = 0; j < 5; j++) v[`HW${j+1}`] = f.hw[j] ? '• ' + f.hw[j].replace(/^[•\-]\s*/, '') : '';
   for (let n = 1; n <= Math.max(14, names.length); n++) v[`N${n}`] = names[n-1] || '';
   const cols = f.cols || {};
-  const hws = hwList(f);
-  if (hws.length) {
+  const hws = hwList(f), none = hwNone(f);
+  {
     const ti = xml.indexOf('>Name<'), ts = xml.lastIndexOf('<w:tbl>', ti), te = xml.indexOf('</w:tbl>', ts);
-    const w = scoreWidths(hws.length);
+    const w = scoreWidths(hws.length, none);
     let tbl = xml.slice(ts, te).replace(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/, '<w:tblGrid>' + w.map(x => `<w:gridCol w:w="${x}"/>`).join('') + '</w:tblGrid>');
     let head = true;
     tbl = tbl.replace(/<w:tr [\s\S]*?<\/w:tr>/g, tr => {
       const tcs = tr.match(/<w:tc>[\s\S]*?<\/w:tc>/g); if (!tcs || tcs.length !== 6) return tr;
       const hw = tcs[3].replace(/ w14:(paraId|textId)="[^"]*"/g, '');
-      const cells = [...tcs.slice(0, 3), ...hws.map((h, k) => head ? hw.replace('>H/W</w:t></w:r>', `>${f.ko ? '숙제' : 'H/W'}</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr><w:br/><w:t xml:space="preserve">${xesc(h)}</w:t></w:r>`) : k ? hw : tcs[3]), ...tcs.slice(4)]
+      const cells = [...tcs.slice(0, 3), ...(none ? [] : !hws.length ? [tcs[3]] : hws.map((h, k) => head ? hw.replace('>H/W</w:t></w:r>', `>${f.ko ? '숙제' : 'H/W'}</w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="14"/><w:szCs w:val="14"/></w:rPr><w:br/><w:t xml:space="preserve">${xesc(h)}</w:t></w:r>`) : k ? hw : tcs[3])), ...tcs.slice(4)]
         .map((c, k) => c.replace(/<w:tcW w:w="\d+"/, `<w:tcW w:w="${w[k]}"`))
         /* a smaller header font so the narrower headings stay on one line */
-        .map(c => head && hws.length > 1 ? c.replace(/(<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?)<w:szCs w:val="18"\/>/g, '$1<w:sz w:val="15"/><w:szCs w:val="15"/>') : c);
-      head = false;
+        .map(c => head && hws.length > 1 ? c.replace(/(<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?)<w:szCs w:val="18"\/>/g, '$1<w:sz w:val="13"/><w:szCs w:val="13"/>') : c);
+      const wasHead = head; head = false;
       const a = tr.indexOf(tcs[0]), b = tr.lastIndexOf(tcs[5]) + tcs[5].length;
-      return tr.slice(0, a) + cells.join('') + tr.slice(b);
+      /* single line spacing in the heading row so long column names don't push the table onto a second page */
+      const row = tr.slice(0, a) + cells.join('') + tr.slice(b);
+      return wasHead ? singleSpacing(row) : row;
     });
     xml = xml.slice(0, ts) + tbl + xml.slice(te);
   }
@@ -1396,8 +1436,8 @@ async function offer(filename, data){
   catch (err) { $('#dlMsg').textContent = err?.code === 'declined' ? 'Download cancelled.' : err?.code === 'rate_limited' ? 'Another save is still open. Finish it, then try again.' : `Could not save: ${err?.message || err?.code || err}`; }
 }
 /* Korean lesson plans: form labels from a fixed list, the syllabus text translated by Claude once and remembered on this device */
-const KO_FORM = { 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
-const KO_DOCX = [['Previous lesson’s homework', '지난 수업 숙제'], ['    Extra Class Request', '    추가 수업 요청서'], ['Class: ', '반: '], ['Date: ', '날짜: '], ['Time: ', '시간: '], ['Classroom:', '강의실:'], ['Subject:', '과목:'], ['Teachers', '담당 교사'], ['From: ', '보내는 교사: '], ['To: {{TO}}', '받는 교사: {{TO}}'], ['Lesson: ', '수업 내용: '], ['In Class', '수업 활동'], ['Finished', '완료'], ['Homework', '숙제'], ['Name', '이름'], ['Attendance', '출석'], ['H/W', '숙제'], ['Part', '참여도'], ['icipation', ''], ['Word Test', '단어 시험']];
+const KO_FORM = { 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Today’s homework': '오늘 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
+const KO_DOCX = [['Previous lesson’s homework', '지난 수업 숙제'], ['Today’s homework', '오늘 숙제'], ['    Extra Class Request', '    추가 수업 요청서'], ['Class: ', '반: '], ['Date: ', '날짜: '], ['Time: ', '시간: '], ['Classroom:', '강의실:'], ['Subject:', '과목:'], ['Teachers', '담당 교사'], ['From: ', '보내는 교사: '], ['To: {{TO}}', '받는 교사: {{TO}}'], ['Lesson: ', '수업 내용: '], ['In Class', '수업 활동'], ['Finished', '완료'], ['Homework', '숙제'], ['Name', '이름'], ['Attendance', '출석'], ['H/W', '숙제'], ['Part', '참여도'], ['icipation', ''], ['Word Test', '단어 시험']];
 function koLabels(xml){ for (const [en, ko] of KO_DOCX) xml = xml.split(`>${en}</w:t>`).join(`>${ko}</w:t>`); return xml; }
 const TR_STORE = 'lpb.ko.v1';
 const TR_PROMPT = 'Translate each string in this JSON array from a lesson plan into natural, concise Korean for teachers at a Korean English academy. Keep book names (Student Book, Workbook, Practice Note), passage and unit titles, debate resolutions, English vocabulary words, page and unit numbers exactly as written in English; translate the rest (instructions, activities, homework). Reply with ONLY a JSON array of Korean strings, same length and order.\n\n';
@@ -1452,7 +1492,7 @@ async function preparePlans(forms, o){
   }
   const t = x => cache[(x || '').trim()] ?? local[(x || '').trim()] ?? x;
   const tc = x => x ? (KO_FORM[x] ?? t(x)) : x;
-  planView = f => ({ ...f, ko: true, ...(all ? { cls: t(f.cls), subject: t(f.subject) } : {}), cols: f.cols && { hw: hwList(f).map(tc).join(' / '), c3: tc(f.cols.c3), c4: tc(f.cols.c4) }, lesson: t(f.lesson), ic: f.ic.map(r => ({ title: t(r.title), note: t(r.note) })), hw: f.hw.map(t), phw: (f.phw || []).map(t) });
+  planView = f => ({ ...f, ko: true, ...(all ? { cls: t(f.cls), subject: t(f.subject) } : {}), cols: f.cols && { hw: hwList(f).map(tc).join(' / '), ...(Array.isArray(f.cols.hwl) ? { hwl: hwEdit(f).map(x => tc(String(x).trim())) } : {}), c3: tc(f.cols.c3), c4: tc(f.cols.c4) }, lesson: t(f.lesson), ic: f.ic.map(r => ({ title: t(r.title), note: t(r.note) })), hw: f.hw.map(t), phw: (f.phw || []).map(t) });
   return need.some(x => !(x in cache) && /[A-Za-z]{2,}/.test(local[x] ?? x)) ? ' Some lesson text couldn’t be translated here, so it stays in English; the form labels are in Korean.' : '';
 }
 function pdfCredit(pdf){ try { pdf.setProperties({ author: CREATOR, creator: MADE_WITH }); } catch {} return pdf; }
@@ -1475,6 +1515,12 @@ async function filesFor(f, o, fmt, skipped){
 }
 function skippedNote(skipped){ return skipped.size ? ` No book file yet for ${[...skipped].join(', ')}, so those pages were left out.` : ''; }
 $('#out').addEventListener('click', async e => {
+  const hb = e.target.closest('[data-hwadd],[data-hwdel]');
+  if (hb) {
+    const i = +hb.closest('.card[data-i]').dataset.i, f = state.forms[i], l = [...hwEdit(f)];
+    if (hb.dataset.hwdel != null) l.splice(+hb.dataset.hwdel, 1); else if (l.length < HW_MAX) l.push('');
+    hwSet(f, l); renderForms(); return;
+  }
   await libsReady;
   const i = e.target.dataset.dl; if (i == null) return;
   const f = state.forms[+i], fmt = $('#fmt').value === 'print' ? 'pdf' : $('#fmt').value, btn = e.target, o = incOpts();
@@ -2275,16 +2321,17 @@ function koRule(x){
 
 /* ---------- simple mode: tap a level, a subject and the syllabus day; everything else is filled in ----------
    Semester A and B syllabi are built in (read once from the school's syllabus PDFs), so nothing has to be chosen or read. */
-/* Syllabi are NOT built into this public page. Each teacher loads the private syllabus file
-   (lesson-plan-syllabi.json) once; it is kept on that device only (IndexedDB) and never uploaded. */
+/* The plain syllabi are NOT in this public page. They come locked (syllabi-locked.json, opened once per device
+   with the school password) or from the private lesson-plan-syllabi.json file; either way they are kept on that
+   device (IndexedDB) and never uploaded. */
 const SYL_B = {}, SYL_A = {}, SYL_GR = {};
 const PACK_KIND = 'lesson-plan-builder-syllabi', PACK_DB = 'lpb-pack', PACK_KEY = 'syllabi';
-const pack = { loaded: false, made: '', msg: null };
+const pack = { loaded: false, made: '', msg: null, busy: false, src: '', lockId: '' };
 function packApply(p){
   if (!p || p.kind !== PACK_KIND || !p.A || !p.B || !p.GR) return false;
   for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k];
   Object.assign(SYL_A, p.A); Object.assign(SYL_B, p.B); Object.assign(SYL_GR, p.GR);
-  pack.loaded = true; pack.made = p.made || '';
+  pack.loaded = true; pack.made = p.made || ''; pack.lockId = p.lockId || ''; pack.src = p.lockId ? 'lock' : 'file';
   return true;
 }
 function packDb(){ return new Promise((res, rej) => { const r = indexedDB.open(PACK_DB, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -2300,19 +2347,73 @@ async function packLoadFile(file){
     const p = JSON.parse(await file.text());
     if (!packApply(p)) { pack.msg = ['That isn’t the syllabus file. Choose lesson-plan-syllabi.json.', '계획표 파일이 아닙니다. lesson-plan-syllabi.json을 고르세요.']; return packRefresh(); }
     pack.msg = null;
-    try { await packStore(p); } catch (err) { console.warn(err); pack.msg = ['Syllabi loaded for now, but this browser couldn’t keep them. Load the file again next time.', '계획표를 불러왔지만 이 브라우저에 저장하지 못했습니다. 다음에 다시 불러오세요.']; }
+    try { await packStore(p); await kvPut(LOCK_KEY, null); } catch (err) { console.warn(err); pack.msg = ['Syllabi loaded for now, but this browser couldn’t keep them. Load the file again next time.', '계획표를 불러왔지만 이 브라우저에 저장하지 못했습니다. 다음에 다시 불러오세요.']; }
   } catch { pack.msg = ['That file couldn’t be read. Choose lesson-plan-syllabi.json.', '파일을 읽지 못했습니다. lesson-plan-syllabi.json을 고르세요.']; }
   packRefresh();
 }
-async function packRemove(){ for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k]; pack.loaded = false; pack.made = ''; pack.msg = null; try { await packStore(null); } catch {} packRefresh(); }
-function smPackCard(){
-  const msg = pack.msg ? `<p class="hint" style="margin:4px 0 0">${esc(T(...pack.msg))}</p>` : '';
-  const pick = label => `<label class="btnlike ${pack.loaded ? 'small' : 'primary'}" style="cursor:pointer">${label}<input type="file" id="smPackFile" accept=".json,application/json" hidden></label>`;
-  if (pack.loaded) return `<p class="hint sm-pack" style="margin:0 0 10px" title="${T('Kept on this device only. Load a newer file when the syllabi change.', '이 기기에만 저장됩니다. 계획표가 바뀌면 새 파일을 불러오세요.')}">${T('Syllabus file loaded', '계획표 파일 불러옴')}${pack.made ? ' (' + esc(pack.made) + ')' : ''} · ${pick(T('Replace', '바꾸기'))} · <button type="button" class="small" id="smPackRemove">${T('Remove', '삭제')}</button></p>${msg}`;
-  return `<div class="sm-topia sm-pack" style="margin:0 0 14px"><b>${T('Load the syllabus file (one time on this device)', '계획표 파일 불러오기 (이 기기에서 처음 한 번만)')}</b>` +
-    `<p class="sub" style="margin:4px 0 8px" title="${T('The syllabi are not on this website. Get lesson-plan-syllabi.json from Joseph; it stays on this device and is never uploaded.', '계획표는 이 웹사이트에 없습니다. Joseph에게 lesson-plan-syllabi.json을 받으세요. 이 기기에만 저장되고 업로드되지 않습니다.')}">${T('Then every syllabus Day fills in by itself. Without it you type the lesson.', '그러면 계획표 Day가 자동으로 채워집니다. 없으면 수업 내용을 직접 입력합니다.')}</p>` +
-    `${pick(T('Choose lesson-plan-syllabi.json', 'lesson-plan-syllabi.json 선택'))}${msg}</div>`;
+async function packRemove(){ for (const o of [SYL_A, SYL_B, SYL_GR]) for (const k of Object.keys(o)) delete o[k]; pack.loaded = false; pack.made = ''; pack.lockId = ''; pack.src = ''; pack.msg = null; try { await packStore(null); await kvPut(LOCK_KEY, null); } catch {} packRefresh(); }
+/* Built-in syllabi, locked: syllabi-locked.json on this site is the syllabus file scrambled with AES-256-GCM.
+   The key comes from the school password through PBKDF2-SHA256 (millions of rounds, so guessing is slow).
+   A teacher types the password once per device; the unlocked syllabi and a non-exportable key stay in IndexedDB,
+   so later syllabus updates on the site are picked up without typing it again. */
+const LOCK_KIND = 'lesson-planner-locked', LOCK_FILE = 'syllabi-locked.json', LOCK_HOME = 'https://disconnekted.github.io/lesson-planner/';
+const LOCK_KEY = 'lockKey';
+const b64u8 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+async function kvGet(k){ const db = await packDb(); return new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function kvPut(k, v){ const db = await packDb(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); v == null ? t.objectStore('kv').delete(k) : t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+async function lockFetch(){
+  const urls = /^https?:$/.test(location.protocol) ? [new URL(LOCK_FILE, location.href).href, LOCK_HOME + LOCK_FILE] : [LOCK_HOME + LOCK_FILE];
+  for (const u of urls) { try { const r = await fetch(u, { cache: 'no-cache' }); if (r.ok) { const j = await r.json(); if (j?.kind === LOCK_KIND) return j; } } catch {} }
+  return null;
 }
+async function lockKeyFrom(pw, j){
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64u8(j.salt), iterations: j.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+async function lockOpen(key, j){
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u8(j.iv) }, key, b64u8(j.data)); // throws on a wrong password
+  const txt = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const p = JSON.parse(txt); p.lockId = j.id; return p;
+}
+async function lockUnlock(pw){
+  pw = (pw || '').trim();
+  if (!pw) { pack.msg = ['Type the password first.', '먼저 비밀번호를 입력하세요.']; return packRefresh(); }
+  if (!window.crypto?.subtle || !window.DecompressionStream) { pack.msg = ['This browser can’t unlock the syllabi. Use Chrome or Edge, or load the syllabus file.', '이 브라우저에서는 열 수 없습니다. Chrome이나 Edge를 쓰거나 계획표 파일을 불러오세요.']; return packRefresh(); }
+  pack.busy = true; pack.msg = null; packRefresh();
+  try {
+    const j = await lockFetch();
+    if (!j) { pack.msg = ['Couldn’t reach the syllabi. Check the internet connection and try again.', '계획표에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.']; return; }
+    const key = await lockKeyFrom(pw, j);
+    let p; try { p = await lockOpen(key, j); } catch { pack.msg = ['That password isn’t right. Check it and try again.', '비밀번호가 맞지 않습니다. 확인하고 다시 입력하세요.']; return; }
+    if (!packApply(p)) { pack.msg = ['The syllabi couldn’t be opened. Ask Joseph for help.', '계획표를 열지 못했습니다. Joseph에게 문의하세요.']; return; }
+    pack.src = 'lock';
+    try { await packStore(p); await kvPut(LOCK_KEY, { key, salt: j.salt, iter: j.iter }); }
+    catch (err) { console.warn(err); pack.msg = ['Syllabi unlocked for now, but this browser couldn’t keep them. Type the password again next time.', '계획표를 열었지만 이 브라우저에 저장하지 못했습니다. 다음에 비밀번호를 다시 입력하세요.']; }
+  } finally { pack.busy = false; packRefresh(); }
+}
+/* a device that already unlocked: quietly take a newer locked copy from the site */
+async function lockUpdate(){
+  const k = await kvGet(LOCK_KEY).catch(() => null); if (!k?.key) return;
+  const j = await lockFetch(); if (!j || j.id === pack.lockId) return;
+  if (j.salt !== k.salt || j.iter !== k.iter) return; // new password: the syllabi already here keep working
+  try { const p = await lockOpen(k.key, j); if (packApply(p)) { pack.src = 'lock'; await packStore(p); packRefresh(); } } catch (err) { console.warn('Newer syllabi not opened:', err); }
+}
+packReady.then(() => lockUpdate()).catch(err => console.warn(err));
+
+function smPackCard(){
+  const msg = pack.msg ? `<p class="hint" style="margin:6px 0 0">${esc(T(...pack.msg))}</p>` : '';
+  const pick = (label, cls) => `<label class="btnlike ${cls}" style="cursor:pointer">${label}<input type="file" id="smPackFile" accept=".json,application/json" hidden></label>`;
+  if (pack.loaded) {
+    const lock = pack.src === 'lock';
+    return `<p class="hint sm-pack" style="margin:0 0 10px" title="${lock ? T('Kept on this PC. Syllabus updates on the site come in by themselves.', '이 PC에 저장됩니다. 사이트의 계획표가 바뀌면 자동으로 받아옵니다.') : T('Kept on this device only. Load a newer file when the syllabi change.', '이 기기에만 저장됩니다. 계획표가 바뀌면 새 파일을 불러오세요.')}">${lock ? T('Syllabi unlocked', '계획표 열림') : T('Syllabus file loaded', '계획표 파일 불러옴')}${pack.made ? ' (' + esc(pack.made) + ')' : ''} · <button type="button" class="small" id="smPackRemove">${T('Remove', '삭제')}</button></p>${msg}`;
+  }
+  return `<div class="sm-topia sm-pack" style="margin:0 0 14px"><b>${T('Unlock the syllabi (one time on this PC)', '계획표 열기 (이 PC에서 처음 한 번만)')}</b>` +
+    `<p class="sub" style="margin:4px 0 8px" title="${T('The syllabi are on this site but locked. Ask Joseph for the password. After that every syllabus Day fills in by itself, and syllabus updates come in on their own.', '계획표는 이 사이트에 잠겨 있습니다. 비밀번호는 Joseph에게 받으세요. 그 후 계획표 Day가 자동으로 채워지고 업데이트도 자동으로 받아옵니다.')}">${T('Type the school password. Without it you type the lesson.', '학원 비밀번호를 입력하세요. 없으면 수업 내용을 직접 입력합니다.')}</p>` +
+    `<form id="smLockForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0"><input type="password" id="smLockPw" autocomplete="off" placeholder="${T('Password', '비밀번호')}" aria-label="${T('Password', '비밀번호')}" style="flex:1 1 200px;max-width:280px" ${pack.busy ? 'disabled' : ''}>` +
+    `<button type="submit" class="primary" ${pack.busy ? 'disabled' : ''}>${pack.busy ? T('Unlocking… (a few seconds)', '여는 중… (몇 초)') : T('Unlock', '열기')}</button>` +
+    `${pick(T('or load the syllabus file', '또는 계획표 파일 불러오기'), 'small')}</form>${msg}</div>`;
+}
+document.addEventListener('submit', e => { if (e.target?.id === 'smLockForm') { e.preventDefault(); lockUnlock(document.getElementById('smLockPw')?.value); } });
 document.addEventListener('change', e => { if (e.target?.id === 'smPackFile' && e.target.files[0]) packLoadFile(e.target.files[0]); });
 document.addEventListener('click', e => { if (e.target?.id === 'smPackRemove') packRemove(); });
 const SM_SYLS = [];
@@ -2794,6 +2895,14 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
     const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; f.ic.splice(+b.dataset.icdel, 1); smRender();
     return;
   }
+  if (b.dataset.hwadd != null || b.dataset.hwdel != null) {
+    const i = +b.closest('.card[data-i]').dataset.i, f = sm.forms[i]; if (!f) return;
+    const l = [...hwEdit(f)];
+    if (b.dataset.hwdel != null) l.splice(+b.dataset.hwdel, 1); else if (l.length < HW_MAX) l.push('');
+    hwSet(f, l); sm.editOpen = true; smRender();
+    if (b.dataset.hwadd != null) $(`#smCards .card[data-i="${i}"] [data-hwc="${l.length - 1}"]`)?.focus();
+    return;
+  }
   if (b.dataset.goto != null) return smGo(+b.dataset.goto);
   if (b.dataset.dl != null) return smDownload([{ ...smSnap(), forms: [sm.forms[+b.dataset.dl]] }]);
   if (b.dataset.mycls) {
@@ -2820,7 +2929,8 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('input', e =>
   else if (t.id === 'smPaste') { smTakeStudents(t.value.trim()); return; }
   else if (t.closest('#smCards')) {
     const card = t.closest('.card[data-i]'), f = sm.forms[+card.dataset.i];
-    if (t.dataset.col) { f.cols = f.cols || {}; f.cols[t.dataset.col] = t.value.trim(); }
+    if (t.dataset.hwc) { const l = [...hwEdit(f)]; l[+t.dataset.hwc] = t.value; hwSet(f, l); }
+    else if (t.dataset.col) { f.cols = f.cols || {}; f.cols[t.dataset.col] = t.value.trim(); }
     else if (t.dataset.ic) f.ic[+t.dataset.ic][t.dataset.p] = t.value;
     else if (t.dataset.k === 'phw') f.phw = t.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
     else if (t.dataset.k === 'hw') f.hw = t.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
