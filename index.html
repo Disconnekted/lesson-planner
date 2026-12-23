@@ -176,6 +176,11 @@ body:not(.simple) .simp{display:none!important}
 .sm-thumb{padding:0;border:1px solid var(--line);border-radius:4px;background:#fff;width:132px;height:93px;cursor:zoom-in;display:grid;place-items:center;overflow:hidden}
 .sm-thumb img{width:100%;height:100%;object-fit:contain;display:block}
 .sm-thumb:hover{border-color:var(--accent)}
+.seat{min-width:0;min-height:36px;padding:4px;font:inherit;font-size:13px;text-align:center;border:1px solid var(--line);border-radius:6px;background:#fff;color:inherit;cursor:grab;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none;-webkit-user-select:none}
+.seat.empty{background:transparent;border-style:dashed;cursor:pointer}
+.seat.sel{outline:3px solid var(--accent);outline-offset:-1px;background:#fff7d6}
+.seat.over{background:#e8f1ff;border-color:var(--accent)}
+.seat.dragging{opacity:.35}
 #smBelow:empty{display:none}
 #smBelow{margin-top:14px}
 #smZoom{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.78);display:grid;place-items:center;padding:16px}
@@ -1421,8 +1426,8 @@ function extraCardHtml(f, dis, example, tr){
   if (example || isOff(f, 'seat')) return oth;
   const g = seatOf(f).grid, sc = Math.max(1, ...g.map(r => r.length));
   return oth + `<div class="lblrow"><span class="lbl">${tr('Seating chart (back of the page)', '자리 배치도 (뒷면)')}</span>${del('seat')}</div>
-    <div class="hint" style="margin:0 0 4px" title="${tr('Print double-sided to get it on the back of the plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}">${tr('Saved for this class. The top row is the front.', '이 반에 저장됩니다. 맨 윗줄이 앞쪽입니다.')}</div>
-    <div class="seatgrid" style="display:grid;grid-template-columns:repeat(${sc},minmax(0,1fr));gap:3px">${g.map((r, ri) => Array.from({ length: sc }, (_, c) => `<input data-seat="${ri},${c}" value="${esc(r[c] || '')}" aria-label="${tr(`Row ${ri + 1}, seat ${c + 1}`, `${ri + 1}줄 ${c + 1}번 자리`)}" style="min-width:0;padding:4px;font-size:13px;text-align:center">`).join('')).join('')}</div>
+    <div class="hint" style="margin:0 0 4px" title="${tr('Print double-sided to get it on the back of the plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}">${tr('Drag a student to another seat, or click two seats to swap them. The top row is the front.', '학생을 다른 자리로 끌어 놓거나, 두 자리를 차례로 눌러 바꾸세요. 맨 윗줄이 앞쪽입니다.')}</div>
+    <div class="seatgrid" data-seatkey="${esc(f.key)}" style="display:grid;grid-template-columns:repeat(${sc},minmax(0,1fr));gap:3px;touch-action:none">${g.map((r, ri) => Array.from({ length: sc }, (_, c) => `<button type="button" class="seat${seatSel && seatSel.key === f.key && seatSel.r === ri && seatSel.c === c ? ' sel' : ''}${r[c] ? '' : ' empty'}" data-seat="${ri},${c}" aria-label="${tr(`Row ${ri + 1}, seat ${c + 1}`, `${ri + 1}줄 ${c + 1}번 자리`)}${r[c] ? ': ' + esc(r[c]) : ''}">${esc(r[c] || '')}</button>`).join('')).join('')}</div>
     <div class="bar" style="margin-top:4px;gap:4px;flex-wrap:wrap"><button type="button" class="small" data-seatop="row+">${tr('+ Row', '+ 줄')}</button><button type="button" class="small" data-seatop="row-">${tr('– Row', '– 줄')}</button><button type="button" class="small" data-seatop="col+">${tr('+ Column', '+ 칸')}</button><button type="button" class="small" data-seatop="col-">${tr('– Column', '– 칸')}</button><button type="button" class="small" data-seatop="reset" title="${tr('Seat the students again in list order', '명단 순서대로 다시 앉히기')}">${tr('Start again', '처음부터')}</button></div>`;
 }
 function seatClick(b, f, redraw){
@@ -1441,6 +1446,49 @@ function seatClick(b, f, redraw){
     }
   });
 }
+/* moving students: drag one onto another seat, or click one seat and then another; the two swap (an empty seat just takes the student) */
+let seatSel = null, seatDrag = null, seatDropAt = 0;
+function seatSwap(f, a, b, redraw){
+  if (a.r === b.r && a.c === b.c) return;
+  seatChange(f, s => { const sc = Math.max(1, ...s.grid.map(r => r.length)); s.grid.forEach(r => { while (r.length < sc) r.push(''); }); const x = s.grid[a.r][a.c]; s.grid[a.r][a.c] = s.grid[b.r][b.c]; s.grid[b.r][b.c] = x; });
+  offerUndo(T('Seats swapped.', '자리를 바꿨습니다.'), () => { seatChange(f, s => { const x = s.grid[a.r][a.c]; s.grid[a.r][a.c] = s.grid[b.r][b.c]; s.grid[b.r][b.c] = x; }); redraw(); });
+  redraw();
+}
+const seatAt = el => { const [r, c] = el.dataset.seat.split(',').map(Number); return { r, c }; };
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest?.('.seat[data-seat]'); if (!el || e.button > 0) return;
+  seatDrag = { el, x: e.clientX, y: e.clientY, moved: false, ghost: null };
+}, true);
+document.addEventListener('pointermove', e => {
+  const d = seatDrag; if (!d) return;
+  if (!d.moved && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 6 && d.el.textContent.trim()) {
+    d.moved = true; d.ghost = d.el.cloneNode(true); const r = d.el.getBoundingClientRect();
+    Object.assign(d.ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', pointerEvents: 'none', zIndex: 9999, opacity: .9, boxShadow: '0 4px 14px rgba(0,0,0,.25)' });
+    document.body.appendChild(d.ghost); d.el.classList.add('dragging');
+  }
+  if (d.moved) { e.preventDefault(); d.ghost.style.transform = `translate(${e.clientX - d.x}px,${e.clientY - d.y}px)`; document.querySelectorAll('.seat.over').forEach(x => x.classList.remove('over')); const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.seat[data-seat]'); if (t && t !== d.el && t.parentElement === d.el.parentElement) t.classList.add('over'); }
+}, { capture: true, passive: false });
+document.addEventListener('pointerup', e => {
+  const d = seatDrag; seatDrag = null; if (!d) return;
+  const card = d.el.closest('.card[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
+  const redraw = cardRedraw(card);
+  if (d.moved) {
+    d.ghost.remove(); d.el.classList.remove('dragging'); document.querySelectorAll('.seat.over').forEach(x => x.classList.remove('over'));
+    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('.seat[data-seat]');
+    seatSel = null; seatDropAt = Date.now();
+    if (t && t.parentElement === d.el.parentElement) seatSwap(f, seatAt(d.el), seatAt(t), redraw); else redraw();
+  }
+}, true);
+document.addEventListener('click', e => {
+  const el = e.target.closest?.('.seat[data-seat]'); if (!el) return;
+  e.stopPropagation(); if (Date.now() - seatDropAt < 400) return;
+  const card = el.closest('.card[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
+  const here = { key: f.key, ...seatAt(el) }, redraw = cardRedraw(card);
+  if (!seatSel || seatSel.key !== f.key) { if (!el.textContent.trim()) return; seatSel = here; return redraw(); }
+  if (seatSel.r === here.r && seatSel.c === here.c) { seatSel = null; return redraw(); }
+  const a = seatSel; seatSel = null; seatSwap(f, a, here, redraw);
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && seatSel) { seatSel = null; smRender(); renderForms(); } });
 const cardList = card => card.closest('#smCards') ? sm.forms : state.forms;
 const cardRedraw = card => card.closest('#smCards') ? () => { sm.editOpen = true; smRender(); } : () => renderForms();
 document.addEventListener('click', e => {
@@ -1449,11 +1497,10 @@ document.addEventListener('click', e => {
   e.stopPropagation(); const redraw = cardRedraw(card); seatClick(b, f, redraw); redraw();
 }, true);
 document.addEventListener('input', e => {
-  const t = e.target, card = t.closest?.('.card[data-i]'); if (!card || (t.dataset.seat == null && t.dataset.k !== 'others')) return;
+  const t = e.target, card = t.closest?.('.card[data-i]'); if (!card || t.dataset.k !== 'others') return;
   const f = cardList(card)[+card.dataset.i]; if (!f) return;
   e.stopPropagation();
   if (t.dataset.k === 'others') { othersSet(f.key, t.value); for (const x of [...sm.forms, ...state.forms]) if (x.key === f.key) delete x.others; }
-  else { const [r, c] = t.dataset.seat.split(',').map(Number); seatChange(f, s => { while (s.grid[r].length <= c) s.grid[r].push(''); s.grid[r][c] = t.value.trim(); }); }
   if (card.closest('#smCards')) { clearTimeout(smThumbTimer); smThumbTimer = setTimeout(smThumbs, 700); }
 }, true);
 /* Word: the seating chart as a second page (a new one-column section after the two-column plan) */
