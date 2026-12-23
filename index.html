@@ -164,6 +164,9 @@ body:not(.simple) .simp{display:none!important}
 .sm-kinds{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 0 0 28px}
 .sm-kinds label{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
 .sm-kinds input{width:18px;height:18px}
+.sm-wt{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0 0 28px;font-size:14px}
+.sm-wt label{display:flex;gap:6px;align-items:center}
+.sm-wt select{min-height:36px;font-size:14px}
 .sm-preview{display:grid;gap:8px}
 .sm-plan{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--paper);display:grid;gap:2px}
 #smEdit summary{cursor:pointer;font-weight:700;font-size:14.5px;margin-top:4px}
@@ -2288,13 +2291,14 @@ function driveApply(items, have){
 }
 /* download what these plans need (books for their pages, the day's tests and word lists), each once per device */
 async function driveFetchFor(forms, withAK, cacheOnly){
+  const wtn = await wtFetchFor(forms, withAK, cacheOnly).catch(err => { if (!cacheOnly) throw err; return 0; });
   const need = new Map();
   for (const f of forms) {
     const s = sylById(f.sylId); if (!s) continue;
     if (matOn('book')) for (const r of parseMat(f.mat)) { const h = bookHit(slotKey(f.sylId, r.book)); if (h && DRIVE_ID.has(h.file)) need.set(h.file, h); }
     for (const x of dayExtras(f, s)) if ((withAK || !x.ak) && matOn(matKind(x))) for (const y of [x, ...(x.units ? x.older : [])]) if (DRIVE_ID.has(y.file)) need.set(y.file, y);
   }
-  const list = [...need.keys()].sort((x, y) => DRIVE_ID.get(x).size - DRIVE_ID.get(y).size); if (!list.length) return 0;
+  const list = [...need.keys()].sort((x, y) => DRIVE_ID.get(x).size - DRIVE_ID.get(y).size); if (!list.length) return wtn;
   // small files first, 4 at a time; a big book shows how much has come so far
   let done = 0; const got = new Map(), todo = list.slice();
   const say = () => {
@@ -2320,7 +2324,7 @@ async function driveFetchFor(forms, withAK, cacheOnly){
     }
   };
   say(); await Promise.all(Array.from({ length: Math.min(4, list.length) }, one));
-  return done;
+  return done + wtn;
 }
 /* one file's bytes, reporting how much has arrived */
 async function driveGetFile(id, onBytes){
@@ -2349,6 +2353,7 @@ function driveStart(){
   GDRIVE.busy = T('Signing in with Google…', '구글 로그인 중…'); courseSay(); try { smRender(); } catch {}
   return tok.then(async () => {
     if (GDRIVE.sem !== sm.sem || !GDRIVE.files.length) { driveApply(await driveTree(sm.sem)); GDRIVE.sem = sm.sem; courseRebuild(); }
+    if (wordsRoot()) await wtList().catch(err => console.warn('Google Drive word tests:', err));
     if (await driveFetchFor(smAllForms(), false)) courseRebuild();
   }).catch(driveError).finally(() => { GDRIVE.busy = ''; courseSay(); try { smRender(); smBooks(); } catch {} });
 }
@@ -2373,6 +2378,7 @@ document.addEventListener('click', e => {
 /* on opening: the file list and files already on this device are used without signing in again */
 async function driveRestore(){
   const sem = sm.sem, c = driveTreeCached(sem);
+  if (!WT.items) WT.items = wtCached()?.items || null;
   if (!c || GDRIVE.files.length || Date.now() - c.at > 30 * 86400e3) return;
   driveApply(c.items); GDRIVE.sem = sem; courseRebuild();
   if (await driveFetchFor(smAllForms(), true, true)) courseRebuild();
@@ -2606,7 +2612,7 @@ const MAT_KINDS = [['book', 'Book pages', '교재 페이지', true], ['vt', 'Wor
 const matKind = x => x.ak ? 'ak' : /^Voca Test/i.test(x.label) ? 'vt' : /^Voca List/i.test(x.label) ? 'vl' : /test|rubric|ruburic/i.test(x.label) ? 'test' : 'ws';
 const matOn = k => { const v = sm.mat?.[k]; return v == null ? MAT_KINDS.find(x => x[0] === k)[3] : !!v; };
 async function extraFiles(f, o){
-  const s = sylById(f.sylId), out = [];
+  const s = sylById(f.sylId), out = [...await wtOut(f, o)];
   if (!s) return out;
   if (o.extra && (!o.kinds || o.kinds('ws'))) for (const n of brainstormPages(f)) { try { const b = await brainstormSheet(f, n); if (b) out.push([`${f.key}_Brainstorm_p${n}_${tagOf(f)}.pdf`, b]); } catch {} }
   const used = new Map(); // the version of each test that was used, so its answer key matches
@@ -2623,6 +2629,190 @@ async function extraFiles(f, o){
     }
   }
   return out;
+}
+/* ---------- Grammar word tests: the "Voca Test" Drive folder (its id comes with the locked syllabi: drive.words) ----------
+   Files like "[V2] Word Max 2 (Orderly).docx" and "[V2] Word Max 2 (Randomly)(답지).pdf" hold a whole book, one test per Day 01-30.
+   Teachers make their own Grammar syllabi, so they pick the book, the Day and Orderly or Randomly; only that Day is printed. */
+const WT_STORE = 'lp.gdwords', WT_DAYS = 30;
+const WT = { items: null, busy: false, got: new Map() };
+const wordsRoot = () => pack.drive?.words || '';
+function wtCached(){ try { const c = JSON.parse(localStorage.getItem(WT_STORE) || 'null'); return c && c.root === wordsRoot() ? c : null; } catch { return null; } }
+async function wtList(){
+  const root = wordsRoot(); if (!root) return [];
+  const c = wtCached(); if (c && Date.now() - c.at < 3600e3) return (WT.items = c.items);
+  try {
+    const items = (await driveList(root)).filter(x => !/^application\/vnd\.google-apps/.test(x.mimeType)).map(x => ({ id: x.id, name: x.name, size: +x.size || 0, mod: x.modifiedTime || '' }));
+    try { localStorage.setItem(WT_STORE, JSON.stringify({ root, at: Date.now(), items })); } catch {}
+    return (WT.items = items);
+  } catch (err) { if (c) return (WT.items = c.items); throw err; }
+}
+/* "[V2] Word Max 2 (Orderly)(답지).pdf" -> { lv: 'V2', book: 'Word Max 2', order: 'o', ak: true, ext: 'pdf' } (Word and PDF files only) */
+function wtParse(name){
+  const m = String(name).match(/^\s*(?:\[(E\d|V\d|O\d|L\d|LK)\]\s*|(E\d|V\d|O\d|L\d|LK)_)(.+?)\.(docx|pdf)$/i); if (!m) return null;
+  const rest = m[3], order = /orderly/i.test(rest) ? 'o' : /random/i.test(rest) ? 'r' : ''; if (!order) return null;
+  const book = rest.replace(/[\s_]*\(?\s*(orderly|randomly)\s*\)?/ig, ' ').replace(/\(?\s*(답지|답안지)\s*\)?/g, ' ').replace(/\(\s*\)/g, ' ').replace(/[\s_]+/g, ' ').trim();
+  return { lv: (m[1] || m[2]).toUpperCase(), book, key: book.toLowerCase(), order, ak: /답지|답안지/.test(rest), ext: m[4].toLowerCase() };
+}
+/* the books a level has tests for */
+function wtBooks(lv){
+  const out = new Map();
+  for (const it of WT.items || []) { const p = wtParse(it.name); if (p && p.lv === lv && !p.ak && !out.has(p.key)) out.set(p.key, p.book); }
+  return [...out].map(([key, book]) => ({ key, book })).sort((a, b) => a.book.localeCompare(b.book, undefined, { numeric: true }));
+}
+/* the test (a Word file if there is one) and its answer key (a PDF if there is one) */
+function wtPick(lv, key, order){
+  const all = (WT.items || []).map(it => ({ it, p: wtParse(it.name) })).filter(x => x.p && x.p.lv === lv && x.p.key === key && x.p.order === order);
+  const best = (ak, first) => (all.find(x => x.p.ak === ak && x.p.ext === first) || all.find(x => x.p.ak === ak))?.it || null;
+  return { test: best(false, 'docx'), ak: best(true, 'pdf') };
+}
+const wtLevel = f => (String(f?.sylId || '').match(/_(E\d|V\d|O\d|L\d|LK)_gr$/) || [])[1] || '';
+const wtBookOf = lv => { const b = wtBooks(lv), k = sm.wtBook?.[lv]; return b.find(x => x.key === k)?.key || b[0]?.key || ''; };
+/* what a plan prints: { day, order, book }; the order and book are the teacher's last choice */
+function wtOf(f){ const lv = wtLevel(f); if (!lv || !f.wt?.day) return null; return { lv, day: f.wt.day, order: f.wt.order || sm.wtOrder || 'o', book: f.wt.book || wtBookOf(lv) }; }
+/* the file itself: on this device after the first time */
+async function wtFile(it, cacheOnly){
+  if (WT.got.has(it.id)) return WT.got.get(it.id);
+  const key = `gd:${it.id}:${it.mod}`;
+  let file = (await bookGet(key))?.file;
+  if (!file) { if (cacheOnly) return null; file = new File([await driveGetFile(it.id, () => {})], it.name); bookPut(key, { file, name: it.name }); }
+  WT.got.set(it.id, file); return file;
+}
+/* get the word test files these plans need (called with the other Drive files) */
+async function wtFetchFor(forms, withAK, cacheOnly){
+  if (!WT.items) return 0;
+  const need = new Map();
+  for (const f of forms) { const w = wtOf(f); if (!w) continue; const p = wtPick(w.lv, w.book, w.order); if (p.test && matOn('vt')) need.set(p.test.id, p.test); if (p.ak && withAK && matOn('ak')) need.set(p.ak.id, p.ak); }
+  let n = 0; for (const it of need.values()) if (!WT.got.has(it.id)) { if (await wtFile(it, cacheOnly)) n++; }
+  return n;
+}
+/* the pages of a PDF whose heading is "Day 05" (or "Lesson 05") */
+async function wtPdfDay(file, day){
+  await libsReady;
+  const ts = await pageTexts(file), re = new RegExp(`^\\s*(day|lesson)\\s*0?${day}(?!\\d)`, 'i');
+  let idx = ts.map((t, i) => re.test(t) ? i : -1).filter(i => i >= 0);
+  if (!idx.length && ts.length === WT_DAYS) idx = [day - 1];
+  if (!idx.length) return null;
+  const src = await PDFLib.PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true }), out = libCredit(await PDFLib.PDFDocument.create());
+  for (const pg of await out.copyPages(src, idx)) out.addPage(pg);
+  return out.save();
+}
+/* a Word test has one section per Day: keep only that Day's section */
+async function wtDocxDay(file, day){
+  await libsReady;
+  const zip = await JSZip.loadAsync(await file.arrayBuffer()), xml = await zip.file('word/document.xml').async('string');
+  const b0 = xml.indexOf('<w:body>') + 8, b1 = xml.lastIndexOf('</w:body>'); if (b0 < 8 || b1 < b0) return null;
+  const body = xml.slice(b0, b1), secs = [], re = /<w:sectPr[\s>][\s\S]*?<\/w:sectPr>/g; let m, start = 0, last = null;
+  while ((m = re.exec(body))) {
+    const end = m.index + m[0].length;
+    if (body.startsWith('</w:pPr>', end)) { const close = body.indexOf('</w:p>', end) + 6; secs.push({ xml: body.slice(start, close).replace(m[0], ''), sect: m[0] }); start = close; }
+    else last = { xml: body.slice(start, m.index), sect: m[0] };
+  }
+  if (last) secs.push(last);
+  const textOf = s => s.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '');
+  const num = s => +((textOf(s.xml).match(/\b(?:day|lesson)\s*0?(\d{1,2})\b/i) || [])[1] || 0);
+  const sec = secs.find(s => num(s) === day) || (secs.length === WT_DAYS ? secs[day - 1] : null); if (!sec) return null;
+  zip.file('word/document.xml', xml.slice(0, b0) + sec.xml + sec.sect + xml.slice(b1));
+  return { docx: await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), xml: xml.slice(0, b0) + sec.xml + sec.sect + xml.slice(b1) };
+}
+/* the Word test drawn as a PDF page, for "One PDF to print" and PDF downloads (these tests are plain tables) */
+async function wtDocxPdf(docXml){
+  const doc = new DOMParser().parseFromString(docXml, 'application/xml'), W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const kid = (el, n) => el && [...el.children].find(c => c.localName === n && c.namespaceURI === W);
+  const kids = (el, n) => el ? [...el.children].filter(c => c.localName === n && c.namespaceURI === W) : [];
+  const at = (el, a) => el ? el.getAttributeNS(W, a) || el.getAttribute('w:' + a) : null;
+  const px = tw => (+tw || 0) / 15;
+  const body = doc.getElementsByTagNameNS(W, 'body')[0]; if (!body) throw new Error('No document body');
+  const sect = kid(body, 'sectPr'), pg = kid(sect, 'pgSz'), mar = kid(sect, 'pgMar');
+  const PW = +at(pg, 'w') || 11906, PH = +at(pg, 'h') || 16838;
+  const border = (b, side, fall) => { const e = kid(b, side) || kid(fall, side); const v = at(e, 'val'); if (!e || !v || /none|nil/.test(v)) return 'none'; const c = at(e, 'color'); return `${Math.max(0.75, (+at(e, 'sz') || 4) / 6).toFixed(2)}px solid #${!c || c === 'auto' ? '000' : c}`; };
+  const run = r => {
+    const pr = kid(r, 'rPr'), sz = at(kid(pr, 'sz'), 'val'), col = at(kid(pr, 'color'), 'val'), b = kid(pr, 'b'), bv = at(b, 'val');
+    const txt = [...r.children].map(c => c.localName === 't' ? esc(c.textContent) : c.localName === 'tab' ? '&#160;&#160;&#160;&#160;' : c.localName === 'br' ? '<br/>' : '').join('');
+    if (!txt) return '';
+    return `<span style="${sz ? `font-size:${sz / 2}pt;` : ''}${b && bv !== '0' && bv !== 'false' ? 'font-weight:bold;' : ''}${col && col !== 'auto' ? `color:#${col};` : ''}white-space:pre-wrap">${txt}</span>`;
+  };
+  const para = p => {
+    const pr = kid(p, 'pPr'), jc = at(kid(pr, 'jc'), 'val'), sp = kid(pr, 'spacing'), ind = kid(pr, 'ind'), line = +at(sp, 'line') || 240, rule = at(sp, 'lineRule');
+    const lh = rule === 'exact' || rule === 'atLeast' ? `${px(line)}px` : `${(line / 240 * 1.15).toFixed(2)}`;
+    const align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : jc === 'both' ? 'justify' : 'left';
+    const inner = kids(p, 'r').concat(kids(p, 'hyperlink').flatMap(h => kids(h, 'r'))).map(run).join('');
+    return `<div style="text-align:${align};line-height:${lh};min-height:${rule === 'exact' ? px(line) + 'px' : '1em'};margin:${px(at(sp, 'before'))}px 0 ${px(at(sp, 'after'))}px ${px(at(ind, 'left') || at(ind, 'start'))}px;overflow:hidden">${inner || '&#160;'}</div>`;
+  };
+  const table = t => {
+    const pr = kid(t, 'tblPr'), tb = kid(pr, 'tblBorders'), cm = kid(pr, 'tblCellMar'), cols = kids(kid(t, 'tblGrid'), 'gridCol').map(g => px(at(g, 'w')));
+    const rows = kids(t, 'tr').map(tr => { let g = 0; return kids(tr, 'tc').map(tc => { const tp = kid(tc, 'tcPr'), span = +at(kid(tp, 'gridSpan'), 'val') || 1, vm = kid(tp, 'vMerge'); const c = { tc, tp, g, span, vm: vm ? (at(vm, 'val') === 'restart' ? 'r' : 'c') : '' }; g += span; return c; }); });
+    let h = `<table style="border-collapse:collapse;table-layout:fixed;width:${cols.reduce((a, b) => a + b, 0)}px;margin-left:${px(at(kid(pr, 'tblInd'), 'w'))}px"><colgroup>${cols.map(w => `<col style="width:${w}px"/>`).join('')}</colgroup>`;
+    rows.forEach((cells, ri) => {
+      const trPr = kid(kids(t, 'tr')[ri], 'trPr'), th = kid(trPr, 'trHeight'), hv = px(at(th, 'val'));
+      h += `<tr style="${hv ? `height:${hv}px` : ''}">`;
+      for (const c of cells) {
+        if (c.vm === 'c') continue;
+        let rs = 1; if (c.vm === 'r') for (let k = ri + 1; k < rows.length; k++) { const n = rows[k].find(x => x.g === c.g); if (n && n.vm === 'c') rs++; else break; }
+        const bd = kid(c.tp, 'tcBorders'), mr = kid(c.tp, 'tcMar') , m = s => px(at(kid(mr, s) || kid(cm, s), 'w')), fill = at(kid(c.tp, 'shd'), 'fill'), va = at(kid(c.tp, 'vAlign'), 'val');
+        const bs = s => border(bd, s, tb) ;
+        h += `<td${c.span > 1 ? ` colspan="${c.span}"` : ''}${rs > 1 ? ` rowspan="${rs}"` : ''} style="border-top:${bs('top')};border-left:${bs('left')};border-bottom:${bs('bottom')};border-right:${bs('right')};padding:${m('top')}px ${m('right')}px ${m('bottom')}px ${m('left')}px;${fill && fill !== 'auto' ? `background:#${fill};` : ''}vertical-align:${va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top'};overflow:hidden">${blocks(c.tc)}</td>`;
+      }
+      h += '</tr>';
+    });
+    return h + '</table>';
+  };
+  const blocks = el => [...el.children].map(c => c.namespaceURI !== W ? '' : c.localName === 'p' ? para(c) : c.localName === 'tbl' ? table(c) : '').join('');
+  const w = Math.round(px(PW)), hgt = Math.round(px(PH));
+  const host = document.createElement('div');
+  host.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+  host.style.cssText = `position:relative;width:${w}px;height:${hgt}px;box-sizing:border-box;padding:${px(at(mar, 'top') || 1440)}px ${px(at(mar, 'right') || 1440)}px 0 ${px(at(mar, 'left') || 1440)}px;background:#fff;color:#000;font:10pt Arial,"Malgun Gothic","Noto Sans KR","Apple SD Gothic Neo",sans-serif;line-height:${px(240)}px;overflow:hidden`;
+  host.innerHTML = blocks(body);
+  let url;
+  try {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}" viewBox="0 0 ${w} ${hgt}"><foreignObject x="0" y="0" width="${w}" height="${hgt}">${new XMLSerializer().serializeToString(host)}</foreignObject></svg>`;
+    const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
+    const c = document.createElement('canvas'); c.width = w * 2; c.height = hgt * 2;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+    url = c.toDataURL('image/jpeg', 0.9); c.width = c.height = 0;
+  } catch {
+    host.style.position = 'fixed'; host.style.left = '-20000px'; host.style.top = '0'; document.body.appendChild(host);
+    try { url = (await html2canvas(host, { scale: 2, backgroundColor: '#fff', logging: false })).toDataURL('image/jpeg', 0.9); } finally { host.remove(); }
+  }
+  const out = libCredit(await PDFLib.PDFDocument.create()), jpg = await out.embedJpg(dataUrlBytes(url));
+  out.addPage([PW / 20, PH / 20]).drawImage(jpg, { x: 0, y: 0, width: PW / 20, height: PH / 20 });
+  return out.save();
+}
+/* the chosen Day of the word test and its answer key, as Word and/or PDF to match the file type picked */
+async function wtOut(f, o){
+  const w = wtOf(f), out = []; if (!w) return out;
+  const p = wtPick(w.lv, w.book, w.order), dd = String(w.day).padStart(2, '0');
+  const wantDocx = o.fmt !== 'pdf' && o.fmt !== 'print', wantPdf = o.fmt !== 'docx';
+  const one = async (it, tag) => {
+    const file = it && WT.got.get(it.id); if (!file) return;
+    const base = it.name.replace(/\.[^.]+$/, '') + ` Day ${dd}`;
+    if (/\.pdf$/i.test(it.name)) { const b = await wtPdfDay(file, w.day); if (b) out.push([`${base}.pdf`, b]); return; }
+    const d = await wtDocxDay(file, w.day); if (!d) return;
+    if (wantDocx) out.push([`${base}.docx`, d.docx]);
+    if (wantPdf) { try { out.push([`${base}.pdf`, await wtDocxPdf(d.xml)]); } catch (err) { console.warn('word test picture', err); if (!wantDocx) out.push([`${base}.docx`, d.docx]); } }
+  };
+  if (o.extra && (!o.kinds || o.kinds('vt'))) try { await one(p.test); } catch (err) { console.warn('word test', err); }
+  if (o.ak && (!o.kinds || o.kinds('ak'))) try { await one(p.ak); } catch (err) { console.warn('word test answer key', err); }
+  return out;
+}
+/* step 4: the teacher's choices, shown for Grammar plans */
+function wtHtml(){
+  const forms = sm.forms.filter(wtLevel); if (!forms.length || !wordsRoot() || !driveOn()) return '';
+  const lv = wtLevel(forms[0]), books = wtBooks(lv), bk = wtBookOf(lv), order = sm.wtOrder || 'o';
+  const pick = bk ? wtPick(lv, bk, order) : {};
+  const msg = !WT.items ? T('Click “Get files from Google Drive” to see the word tests.', '단어 시험지를 보려면 “구글 드라이브에서 가져오기”를 누르세요.')
+    : !books.length ? T(`No word tests for ${lvLabel(lv)} in the Voca Test folder.`, `Voca Test 폴더에 ${lvLabel(lv)} 단어 시험지가 없습니다.`)
+    : !pick.test ? T(`No ${order === 'o' ? 'Orderly' : 'Randomly'} test for this book. Try the other one.`, `이 교재는 ${order === 'o' ? 'Orderly' : 'Randomly'} 시험지가 없습니다. 다른 쪽을 고르세요.`) : '';
+  const days = `<option value="0">${T('None', '없음')}</option>` + Array.from({ length: WT_DAYS }, (_, i) => `<option value="${i + 1}">Day ${String(i + 1).padStart(2, '0')}</option>`).join('');
+  return `<div class="sm-wt"><b>${T('Word test', '단어 시험지')}</b>` +
+    `<div class="sm-seg">${[['o', 'Orderly'], ['r', 'Randomly']].map(([v, t]) => `<button type="button" data-wto="${v}" aria-pressed="${order === v}">${t}</button>`).join('')}</div>` +
+    (books.length > 1 ? `<label>${T('Book', '교재')} <select id="smWtBook">${books.map(b => `<option value="${esc(b.key)}" ${b.key === bk ? 'selected' : ''}>${esc(b.book)}</option>`).join('')}</select></label>` : books.length ? `<span class="hint">${esc(books[0].book)}</span>` : '') +
+    sm.forms.map((f, i) => wtLevel(f) ? `<label>${sm.forms.length > 1 ? esc(f.day ? `Day ${f.day}` : f.date ? T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일`) : `${i + 1}`) + ' → ' : ''}${T('Test', '시험')} <select data-wtday="${i}">${days.replace(`value="${f.wt?.day || 0}"`, `value="${f.wt?.day || 0}" selected`)}</select></label>` : '').join('') +
+    (msg ? `<span class="hint">${msg}</span>` : '') + '</div>';
+}
+/* new plans start at the Day after the last one printed for this class */
+function wtCarry(old){
+  const nx = sm.wtNext?.[smKey()] || 0; let k = 0;
+  sm.forms.forEach((f, i) => { if (!wtLevel(f)) return; const was = old?.[i]?.sylId === f.sylId ? old[i].wt : null; f.wt = was ? { ...was } : nx ? { day: Math.min(WT_DAYS, nx + k) } : { day: 0 }; k++; });
 }
 $('#bookList').addEventListener('change', e => {
   const k = e.target.dataset.k; if (!k) return;
@@ -3067,8 +3257,8 @@ const WD_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 const SM_STORE = 'lpb.simple.v1';
 const sm = { sem: 'A', semSet: false, to: '', at: 0, lv: '', subj: '', days: [], own: { lesson: '', ic: ['', '', ''], hw: '' }, cls: '', date: '', week: [], time: '', room: '', names: '', listCls: '', planLang: 'en', fmt: 'docx', books: false, next: {}, forms: [], batch: [] };
-try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); sm.semSet = !!v.semSet; if (v.semSet && v.sem) sm.sem = v.sem; for (const k of ['to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'mat', 'seatOn', 'next', 'listCls', 'week', 'src', 'tsyl']) if (v[k] != null) sm[k] = v[k]; } catch {}
-function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, semSet: sm.semSet, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, mat: sm.mat, seatOn: sm.seatOn, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl })); } catch {} }
+try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); sm.semSet = !!v.semSet; if (v.semSet && v.sem) sm.sem = v.sem; for (const k of ['to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'mat', 'seatOn', 'next', 'listCls', 'week', 'src', 'tsyl', 'wtOrder', 'wtBook', 'wtNext']) if (v[k] != null) sm[k] = v[k]; } catch {}
+function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, semSet: sm.semSet, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, mat: sm.mat, seatOn: sm.seatOn, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl, wtOrder: sm.wtOrder, wtBook: sm.wtBook, wtNext: sm.wtNext })); } catch {} }
 /* plans set aside with "Add another class": a snapshot of each finished plan, so a day of classes downloads together */
 const SM_PLAN = ['sem', 'lv', 'subj', 'days', 'own', 'cls', 'date', 'week', 'time', 'room', 'names', 'listCls', 'to', 'src', 'tsyl'];
 const smSnap = () => ({ ...JSON.parse(JSON.stringify(Object.fromEntries(SM_PLAN.map(k => [k, sm[k]])))), forms: sm.forms });
@@ -3162,7 +3352,7 @@ function smRender1(){
     h = `<h2>${T('Check and download', '확인 및 다운로드')}</h2><p class="sub">${esc(T(smLabelOf(sm), smLabelKo(sm)))} · ${T(`${sm.forms.length} lesson plan${sm.forms.length === 1 ? '' : 's'} ready.`, `수업 계획서 ${sm.forms.length}개가 준비됐습니다.`)}</p>` +
       `<div class="sm-opts"><div><b>${T('Plan language', '계획서 언어')}</b><div class="sm-seg">${[['en', 'English'], ['ko', '한국어'], ['koall', T('All Korean', '모두 한국어')]].map(([v, t]) => `<button type="button" data-pl="${v}" aria-pressed="${sm.planLang === v}">${t}</button>`).join('')}</div>${sm.planLang === 'ko' ? `<div class="hint" style="margin-top:4px">${T('Book and activity names stay in English, as printed in the books.', '교재와 활동 이름은 책에 쓰인 대로 영어로 둡니다.')}</div>` : sm.planLang === 'koall' ? `<div class="hint" style="margin-top:4px">${T('Everything in Korean, including book and activity names. Student names stay as they are.', '교재·활동 이름까지 모두 한국어로 씁니다. 학생 이름은 그대로 둡니다.')}</div>` : ''}</div>` +
       `<div><b>${T('File type', '파일 형식')}</b><div class="sm-seg">${fmts.map(([v, en, ko]) => `<button type="button" data-fmt="${v}" aria-pressed="${sm.fmt === v}">${T(en, ko)}</button>`).join('')}</div></div>` +
-      (s || sm.forms.some(f => f.sylId) ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="sm-kinds" role="group" aria-label="${T('What to add', '넣을 자료')}">${MAT_KINDS.map(([k, en, ko]) => `<label><input type="checkbox" data-matk="${k}" ${matOn(k) ? 'checked' : ''}> ${T(en, ko)}</label>`).join('')}</div><div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + smSeatHtml() + '</div>' +
+      (s || sm.forms.some(f => f.sylId) ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="sm-kinds" role="group" aria-label="${T('What to add', '넣을 자료')}">${MAT_KINDS.map(([k, en, ko]) => `<label><input type="checkbox" data-matk="${k}" ${matOn(k) ? 'checked' : ''}> ${T(en, ko)}</label>`).join('')}</div>${wtHtml()}<div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + smSeatHtml() + '</div>' +
       `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(isOff(f, 'lesson') ? f.cls || f.key : f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc((isOff(f, 'hw') ? [] : f.hw).join(' · ') || '–')}</div></div>`).join('')}` +
       `<details id="smEdit" ${sm.editOpen ? 'open' : ''}><summary>${T('Change something on a plan', '계획서 내용 고치기')}</summary><div class="cards" id="smCards" style="margin-top:10px">${sm.forms.map((f, i) => cardHtml(f, i)).join('')}</div></details></div>`;
   }
@@ -3249,7 +3439,8 @@ function smCourseEntry(){
 /* book pages named anywhere in a plan's lesson, In Class boxes or homework (for typed lessons and edited boxes) */
 function autoMat(f){ return dayPages({ inClass: [{ title: f.lesson || '' }, ...(f.ic || [])], homework: f.hw || [] }, hwBookFor(sylById(f.sylId))); }
 function smClassKey(){ return (sm.cls.trim() || `${lvLabel(sm.lv)}_${SM_ABBR[sm.subj] || ''}`).replace(/[^\w\-]+/g, '_'); }
-function smBuild(){
+function smBuild(){ const old = sm.forms; smBuild0(); wtCarry(old); }
+function smBuild0(){
   const s = smSyl(sm.lv, sm.subj), names = smNames(), subj = SM_SUBJ[sm.subj][0];
   const key = (sm.cls.trim() || `${lvLabel(sm.lv)}_${SM_ABBR[sm.subj]}`).replace(/[^\w\-]+/g, '_');
   const cls = `${s ? s.t : `${lvTitle(sm.lv)} - ${subj}`}${sm.cls.trim() ? ` (${sm.cls.trim()})` : ''}`;
@@ -3461,10 +3652,10 @@ async function smDownload(groups, mode){
   await libsReady;
   const forms = groups.flatMap(g => g.forms), multi = groups.length > 1, print = mode === 'print';
   const btn = $('#smNext'); btn.disabled = true; $('#smPrint').disabled = true;
-  const have = sm.books && COURSE.count > 0;
+  const have = sm.books && (COURSE.count > 0 || WT.got.size > 0);
   if (sm.books) await driveBeforeDownload(matOn('ak'));
   await smBooks();
-  const o = { plans: true, mat: sm.books && matOn('book') && smSlots().some(k => state.books[k]?.status === 'ok'), extra: have && ['vt', 'vl', 'test', 'ws'].some(matOn), ak: have && matOn('ak'), kinds: matOn };
+  const o = { plans: true, mat: sm.books && matOn('book') && smSlots().some(k => state.books[k]?.status === 'ok'), extra: have && ['vt', 'vl', 'test', 'ws'].some(matOn), ak: have && matOn('ak'), kinds: matOn, fmt: print ? 'print' : sm.fmt };
   $('#planLang').value = sm.planLang;
   const skipped = new Set(), dl = $('#dlMsg'), say = () => smSay(dl.textContent);
   const watch = new MutationObserver(say); watch.observe(dl, { childList: true, characterData: true, subtree: true });
@@ -3516,6 +3707,7 @@ async function smDownload(groups, mode){
     }
     watch.disconnect();
     for (const g of groups) { const ds = g.forms.map(f => f.day).filter(Boolean); if (ds.length) sm.next[smKey(g)] = Math.max(...ds) + 1; }
+    for (const g of groups) { const ws = g.forms.map(f => wtOf(f)?.day).filter(Boolean); if (ws.length && sm.books && (matOn('vt') || matOn('ak'))) sm.wtNext = { ...sm.wtNext, [smKey(g)]: Math.min(WT_DAYS, Math.max(...ws) + 1) }; }
     smSave();
     smSay(T('Saved. Look in your Downloads folder.', '저장했습니다. 다운로드 폴더를 확인하세요.') + (skipped.size ? T(' Some book pages were left out because the book wasn’t in the folder.', ' 폴더에 교재가 없어 일부 교재 페이지는 빠졌습니다.') : '') + (trNote ? T(' Some lesson text stayed in English.', ' 일부 수업 내용은 영어로 남았습니다.') : ''));
   } catch (err) { watch.disconnect(); smSay(T('Could not make the files: ', '파일을 만들지 못했습니다: ') + (err?.message || err)); }
@@ -3545,6 +3737,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   if (b.dataset.pl) { sm.planLang = b.dataset.pl; smSave(); return smRender(); }
   if (b.id === 'smSeatBtn') { sm.seatOpen = !sm.seatOpen; return smRender(); }
   if (b.dataset.fmt) { sm.fmt = b.dataset.fmt; smSave(); return smRender(); }
+  if (b.dataset.wto) { sm.wtOrder = b.dataset.wto; for (const f of sm.forms) if (f.wt) f.wt.order = sm.wtOrder; smSave(); return smRender(); }
   if (b.id === 'smFolder') return courseFolderPick();
   if (b.id === 'smFolderNew') return courseFolderPick(true);
   if (b.id === 'smMatRemove') return matFileRemove();
@@ -3627,6 +3820,8 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('change', e =
   } else if (t.id === 'smSeats') { sm.seatOn = t.checked; smSave(); smRender();
   } else if (t.id === 'smBooks') { sm.books = t.checked; smSave(); smRender(); if (sm.books) smBooks(); }
   else if (t.dataset?.matk) { sm.mat = { ...Object.fromEntries(MAT_KINDS.map(x => [x[0], matOn(x[0])])), [t.dataset.matk]: t.checked }; smSave(); }
+  else if (t.id === 'smWtBook') { const lv = wtLevel(sm.forms.find(wtLevel)); sm.wtBook = { ...sm.wtBook, [lv]: t.value }; for (const f of sm.forms) if (wtLevel(f) === lv && f.wt) f.wt.book = t.value; smSave(); smRender(); }
+  else if (t.dataset?.wtday != null) { const f = sm.forms[+t.dataset.wtday]; if (f) { f.wt = { day: +t.value, order: sm.wtOrder || 'o', book: wtBookOf(wtLevel(f)) }; smRender(); } }
 });
 $('#smCard').addEventListener('toggle', e => { if (e.target.id === 'smEdit') sm.editOpen = e.target.open; }, true);
 
