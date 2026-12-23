@@ -1105,7 +1105,7 @@ const hwList = f => hwEdit(f).map(x => String(x).trim()).filter(Boolean).slice(0
 const hwNone = f => Array.isArray(f.cols?.hwl) && !f.cols.hwl.length;
 function hwSet(f, list){ f.cols = f.cols || {}; f.cols.hwl = list.slice(0, HW_MAX); f.cols.hw = list.map(x => String(x).trim()).filter(Boolean).join(' / '); }
 /* boxes deleted on the card ("Change something on a plan"): f.off[key] = true leaves that box off the plan; the text is kept so it can be added back */
-const OFF_BOXES = [['lesson', 'Lesson', '수업 내용'], ['phw', 'Previous lesson’s homework', '지난 수업 숙제'], ['hw', 'Today’s homework', '오늘 숙제'], ['c3', 'Column 3', '점수 칸 3'], ['c4', 'Column 4', '점수 칸 4'], ['mat', 'Book pages', '교재 페이지']];
+const OFF_BOXES = [['lesson', 'Lesson', '수업 내용'], ['phw', 'Previous lesson’s homework', '지난 수업 숙제'], ['hw', 'Today’s homework', '오늘 숙제'], ['c3', 'Column 3', '점수 칸 3'], ['c4', 'Column 4', '점수 칸 4'], ['mat', 'Book pages', '교재 페이지'], ['others', 'Other teachers', '다른 담당 교사'], ['seat', 'Seating chart', '자리 배치도']];
 const isOff = (f, k) => !!f.off?.[k];
 function setOff(f, k, on){
   f.off = { ...(f.off || {}) };
@@ -1163,6 +1163,7 @@ function cardHtml(f, i, example){
     ${!example && hwEdit(f).length < HW_MAX ? `<button type="button" class="small" data-hwadd="${i}">${T('+ Add a column', '+ 칸 추가')}</button>` : ''}
     ${isOff(f, 'c3') && isOff(f, 'c4') ? '' : `<span class="lbl">${tr('Other score columns', '다른 점수 칸')}</span><div class="cols2">${isOff(f, 'c3') ? '' : `<div class="icrow"><input ${dis} id="c${i}c3" data-col="c3" value="${esc(f.cols?.c3 || '')}" placeholder="Column 3">${del('c3')}</div>`}${isOff(f, 'c4') ? '' : `<div class="icrow"><input ${dis} id="c${i}c4" data-col="c4" value="${esc(f.cols?.c4 || '')}" placeholder="Column 4">${del('c4')}</div>`}</div>`}
     ${isOff(f, 'mat') ? '' : lbl('mat', 'Book pages') + `<input ${dis} id="c${i}mat" data-k="mat" value="${esc(f.mat || '')}" placeholder="Student Book p.6-11; Workbook p.5-6">`}
+    ${extraCardHtml(f, dis, example, tr)}
     ${offs.length && !example ? `<div class="addback"><span class="hint">${tr('Deleted:', '삭제한 칸:')}</span>${offs.map(([k, en, ko]) => `<button type="button" class="small" data-offadd="${k}" title="${tr('Put this box back', '이 칸 되살리기')}">+ ${(k === 'c3' || k === 'c4') && f.cols?.[k] ? esc(f.cols[k]) : tr(en, ko)}</button>`).join('')}</div>` : ''}
     <div class="names">${f.names.length} ${f.names.length === 1 ? 'student' : 'students'}: ${esc(f.names.filter(Boolean).slice(0, 6).join(', '))}${f.names.length > 6 ? '…' : ''}</div>
   </div>`;
@@ -1224,7 +1225,7 @@ function logoUrl(){
 function formFields(f){
   return {
     cls: f.cls, date: f.date ? `${d2(f.date.getDate())}/${d2(f.date.getMonth() + 1)}/${f.date.getFullYear()}` : '', time: f.time, room: f.room, subject: f.subject,
-    from: $('#teacher').value.trim(), lesson: isOff(f, 'lesson') ? '' : f.lesson,
+    from: $('#teacher').value.trim(), lesson: isOff(f, 'lesson') ? '' : f.lesson, others: isOff(f, 'others') ? '' : othersOf(f),
     ic: f.ic.map(r => r.title + (r.note ? (r.title ? ' – ' : '') + r.note : '')),
     hw: isOff(f, 'hw') ? [] : f.hw.slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
     phw: isOff(f, 'phw') ? [] : (f.phw || []).slice(0, 5).map(h => '• ' + h.replace(/^[•\-]\s*/, '')),
@@ -1235,6 +1236,7 @@ async function formPdf(f){
   await libsReady;
   const pdf = new jspdf.jsPDF({ unit: 'pt', format: 'a4', orientation: 'l' }); pdfCredit(pdf);
   pdf.addImage(await formImage(f), 'JPEG', 0, 0, 842, 595);
+  if (!isOff(f, 'seat')) { pdf.addPage('a4', 'l'); pdf.addImage(await seatImage(f), 'JPEG', 0, 0, 842, 595); }
   return pdf.output('blob');
 }
 /* each plan picture is drawn once and reused by the preview, the PDF and printing */
@@ -1287,8 +1289,12 @@ async function formImageDraw(f){
   document.body.appendChild(meas);
   const need = (w, html, pad) => { meas.innerHTML = `<div style="box-sizing:border-box;width:${w}px;padding:${pad};border:1px solid #000">${html}</div>`; return Math.ceil(meas.firstChild.getBoundingClientRect().height) + 3; };
   let lesH = 0;
-  if (showL) { lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })()); at(X, 255, LW, lesH, L('Lesson', v.lesson)); }
-  const HH = 26, y1 = 255 + (showL ? lesH - 1 : 0);
+  /* other teachers of the class, under From / To */
+  let othH = 0;
+  if (v.others) { othH = Math.max(30, (() => { try { return need(LW, L('Other teachers', v.others), '6px 8px'); } catch { return 30; } })()); at(X, 255, LW, othH, L('Other teachers', v.others)); }
+  const yL = 255 + (othH ? othH - 1 : 0);
+  if (showL) { lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })()); at(X, yL, LW, lesH, L('Lesson', v.lesson)); }
+  const HH = 26, y1 = yL + (showL ? lesH - 1 : 0);
   const boxes = [...(showP ? [{ k: 'phw', def: 80 }] : []), ...[...Array(nIc)].map((_, j) => ({ k: 'ic', j, def: 250 / nIc })), ...(showH ? [{ k: 'hw', def: 116 }] : [])];
   const start = y1 + (showP ? HH - 1 : 0) + (nIc ? 34 : 0) + (showH ? HH - 1 : 0), target = 820 - start, room = 895 - start;
   const defSum = boxes.reduce((a, b) => a + b.def, 0) || 1;
@@ -1355,6 +1361,123 @@ async function formImageDraw(f){
     return canvas.toDataURL('image/jpeg', 0.92);
   } finally { host.remove(); }
 }
+/* ---------- other teachers and the seating chart (both kept per class on this device) ---------- */
+const OTHERS_STORE = 'lp.others', SEAT_STORE = 'lp.seats';
+function othersAll(){ try { return JSON.parse(localStorage.getItem(OTHERS_STORE) || '{}'); } catch { return {}; } }
+/* other teachers of a class: what was typed, or what TOPIA Helper found */
+function othersFor(key){ return othersAll()[key]?.t || ''; }
+function othersSet(key, text, fromTopia){
+  if (!key) return; const a = othersAll(), prev = a[key];
+  if (fromTopia && prev && !prev.topia && prev.t) return; // a list the teacher typed wins over TOPIA
+  a[key] = { t: String(text || '').trim(), topia: !!fromTopia };
+  try { localStorage.setItem(OTHERS_STORE, JSON.stringify(a)); } catch {}
+}
+const othersOf = f => f.others ?? othersFor(f.key);
+function seatAll(){ try { return JSON.parse(localStorage.getItem(SEAT_STORE) || '{}'); } catch { return {}; } }
+function seatSaveFor(key, v){ const a = seatAll(); if (v) a[key] = v; else delete a[key]; try { localStorage.setItem(SEAT_STORE, JSON.stringify(a)); } catch {} }
+const engName = n => String(n || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+/* the seating chart of a class: the same chart is used for every day of that class. New charts seat the students in list order, front row first */
+function seatOf(f){
+  const saved = seatAll()[f.key];
+  if (saved?.grid?.length) return saved;
+  const names = (f.names || []).map(engName).filter(Boolean), n = names.length;
+  const cols = n <= 6 ? 3 : n <= 12 ? 4 : n <= 20 ? 5 : 6, rows = Math.max(3, Math.ceil(n / cols));
+  return { grid: Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => names[r * cols + c] || '')) };
+}
+function seatChange(f, fn){ const s = JSON.parse(JSON.stringify(seatOf(f))); fn(s); seatSaveFor(f.key, s); }
+/* the back of the plan: the seating chart on its own landscape page, the same size as the plan */
+const seatImageCache = new Map();
+function seatImage(f){
+  const k = JSON.stringify([seatOf(f), f.key, f.cls, f.ko, f.room, f.time, f.date && iso(f.date)]);
+  if (!seatImageCache.has(k)) { if (seatImageCache.size > 60) seatImageCache.delete(seatImageCache.keys().next().value); const pr = seatImageDraw(f); seatImageCache.set(k, pr); pr.catch(() => seatImageCache.delete(k)); }
+  return seatImageCache.get(k);
+}
+async function seatImageDraw(f){
+  const W = 1287, H = 910, g = seatOf(f).grid, sc = Math.max(1, ...g.map(r => r.length)), rows = g.length;
+  const lb = t => f.ko ? ({ 'Seating chart': '자리 배치도', 'Front of the room': '교실 앞쪽', 'Room': '교실' })[t] || t : t;
+  const v = formFields(f), font = "Arial,Helvetica,'Noto Sans KR','Malgun Gothic',sans-serif";
+  const cellH = Math.min(110, Math.floor((H - 250) / rows)), fs = cellH > 70 ? 22 : cellH > 50 ? 18 : 15;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;left:-20000px;top:0;width:${W}px;height:${H}px;background:#fff;color:#000;font-family:${font};`;
+  host.innerHTML = `<div style="position:absolute;left:60px;right:60px;top:44px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #000;padding-bottom:8px"><b style="font-size:26px">${esc(lb('Seating chart'))}</b><span style="font-size:16px">${esc([v.cls, v.date, v.time, v.room ? lb('Room') + ' ' + v.room : ''].filter(Boolean).join('   ·   '))}</span></div>
+    <div style="margin:22px auto 10px;width:46%;border:2px solid #000;background:#e6e6e6;text-align:center;font:700 16px ${font};padding:8px 0;letter-spacing:1px">${esc(lb('Front of the room')).toUpperCase()}</div>
+    <table style="border-collapse:collapse;width:100%;table-layout:fixed;margin-top:18px">${g.map(r => `<tr>${Array.from({ length: sc }, (_, c) => `<td style="border:1.5px solid #000;height:${cellH}px;text-align:center;vertical-align:middle;font-size:${fs}px;padding:2px 4px">${esc(r[c] || '')}</td>`).join('')}</tr>`).join('')}</table></div>
+    <div style="position:absolute;right:42px;bottom:10px;font-size:8px;color:#b5b5b5">${MADE_WITH}</div>`;
+  if (fastDrawOk) { try { return await drawFast(host, 1.6); } catch (e) { fastDrawOk = false; console.warn('fast draw unavailable, using html2canvas', e); host.style.position = 'fixed'; host.style.left = '-20000px'; } }
+  await libsReady; document.body.appendChild(host);
+  try { return (await html2canvas(host, { scale: 1.6, backgroundColor: '#ffffff', logging: false, width: W, height: H })).toDataURL('image/jpeg', 0.92); } finally { host.remove(); }
+}
+/* the seating chart page goes right after its plan, so printing double-sided puts it on the back */
+async function addSeatPage(out, f){
+  if (isOff(f, 'seat')) return;
+  const img = await out.embedJpg(dataUrlBytes(await seatImage(f))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 });
+}
+/* on the card: other teachers and the seating chart */
+function extraCardHtml(f, dis, example, tr){
+  if (example) return ''; /* the example card is drawn before these helpers exist */
+  const del = k => example ? '' : `<button type="button" class="small icdel" data-offdel="${k}" aria-label="${tr('Delete this box', '이 칸 삭제')}" title="${tr('Delete this box', '이 칸 삭제')}">✕</button>`;
+  const oth = isOff(f, 'others') ? '' : `<div class="lblrow"><span class="lbl">${tr('Other teachers', '다른 담당 교사')}</span>${del('others')}</div><input ${dis} data-k="others" value="${esc(othersOf(f))}" placeholder="${tr('e.g. G: Avery, INTE: Aubrey', '예: G: Avery, INTE: Aubrey')}" title="${tr('Saved for this class. Separate teachers with commas.', '이 반에 저장됩니다. 쉼표로 나누세요.')}">`;
+  if (example || isOff(f, 'seat')) return oth;
+  const g = seatOf(f).grid, sc = Math.max(1, ...g.map(r => r.length));
+  return oth + `<div class="lblrow"><span class="lbl">${tr('Seating chart (back of the page)', '자리 배치도 (뒷면)')}</span>${del('seat')}</div>
+    <div class="hint" style="margin:0 0 4px" title="${tr('Print double-sided to get it on the back of the plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}">${tr('Saved for this class. The top row is the front.', '이 반에 저장됩니다. 맨 윗줄이 앞쪽입니다.')}</div>
+    <div class="seatgrid" style="display:grid;grid-template-columns:repeat(${sc},minmax(0,1fr));gap:3px">${g.map((r, ri) => Array.from({ length: sc }, (_, c) => `<input data-seat="${ri},${c}" value="${esc(r[c] || '')}" aria-label="${tr(`Row ${ri + 1}, seat ${c + 1}`, `${ri + 1}줄 ${c + 1}번 자리`)}" style="min-width:0;padding:4px;font-size:13px;text-align:center">`).join('')).join('')}</div>
+    <div class="bar" style="margin-top:4px;gap:4px;flex-wrap:wrap"><button type="button" class="small" data-seatop="row+">${tr('+ Row', '+ 줄')}</button><button type="button" class="small" data-seatop="row-">${tr('– Row', '– 줄')}</button><button type="button" class="small" data-seatop="col+">${tr('+ Column', '+ 칸')}</button><button type="button" class="small" data-seatop="col-">${tr('– Column', '– 칸')}</button><button type="button" class="small" data-seatop="reset" title="${tr('Seat the students again in list order', '명단 순서대로 다시 앉히기')}">${tr('Start again', '처음부터')}</button></div>`;
+}
+function seatClick(b, f, redraw){
+  const op = b.dataset.seatop;
+  if (op === 'reset') { const was = seatAll()[f.key]; seatSaveFor(f.key, null); if (was) offerUndo(T('Seating chart started again.', '자리 배치도를 다시 만들었습니다.'), () => { seatSaveFor(f.key, was); redraw(); }); return; }
+  seatChange(f, s => {
+    const sc = Math.max(1, ...s.grid.map(r => r.length));
+    if (op === 'row+') s.grid.push(Array(sc).fill(''));
+    if (op === 'row-' && s.grid.length > 1) { const last = s.grid[s.grid.length - 1]; if (last.some(Boolean)) offerUndo(T('Row removed.', '줄을 뺐습니다.'), () => { seatChange(f, t => t.grid.push(last)); redraw(); }); s.grid.pop(); }
+    /* fewer or more columns: everyone keeps their order and moves to the next row, nobody is lost */
+    if ((op === 'col+' && sc < 8) || (op === 'col-' && sc > 1)) {
+      const n = op === 'col+' ? sc + 1 : sc - 1, flat = s.grid.flatMap(r => Array.from({ length: sc }, (_, c) => r[c] || ''));
+      while (flat.length && !flat[flat.length - 1]) flat.pop();
+      const rows = Math.max(1, Math.ceil(flat.length / n), op === 'col+' ? Math.ceil(flat.length / n) : s.grid.length);
+      s.grid = Array.from({ length: rows }, (_, r) => Array.from({ length: n }, (_, c) => flat[r * n + c] || ''));
+    }
+  });
+}
+const cardList = card => card.closest('#smCards') ? sm.forms : state.forms;
+const cardRedraw = card => card.closest('#smCards') ? () => { sm.editOpen = true; smRender(); } : () => renderForms();
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-seatop]'), card = b?.closest('.card[data-i]'); if (!card) return;
+  const f = cardList(card)[+card.dataset.i]; if (!f) return;
+  e.stopPropagation(); const redraw = cardRedraw(card); seatClick(b, f, redraw); redraw();
+}, true);
+document.addEventListener('input', e => {
+  const t = e.target, card = t.closest?.('.card[data-i]'); if (!card || (t.dataset.seat == null && t.dataset.k !== 'others')) return;
+  const f = cardList(card)[+card.dataset.i]; if (!f) return;
+  e.stopPropagation();
+  if (t.dataset.k === 'others') { othersSet(f.key, t.value); for (const x of [...sm.forms, ...state.forms]) if (x.key === f.key) delete x.others; }
+  else { const [r, c] = t.dataset.seat.split(',').map(Number); seatChange(f, s => { while (s.grid[r].length <= c) s.grid[r].push(''); s.grid[r][c] = t.value.trim(); }); }
+  if (card.closest('#smCards')) { clearTimeout(smThumbTimer); smThumbTimer = setTimeout(smThumbs, 700); }
+}, true);
+/* Word: the seating chart as a second page (a new one-column section after the two-column plan) */
+function seatDocx(xml, f){
+  if (isOff(f, 'seat')) return xml;
+  const sEnd = xml.lastIndexOf('<w:sectPr'), sect = xml.slice(sEnd, xml.indexOf('</w:sectPr>', sEnd) + 11);
+  const pS = xml.lastIndexOf('<w:p ', sEnd) > xml.lastIndexOf('<w:p>', sEnd) ? xml.lastIndexOf('<w:p ', sEnd) : xml.lastIndexOf('<w:p>', sEnd);
+  const last = xml.slice(pS, sEnd);
+  /* the plan's last paragraph ends the plan's section, so the chart starts on a new page */
+  const ended = /<\/w:pPr>/.test(last) ? last.replace(/<\/w:pPr>/, sect.replace(/<w:sectPr[^>]*>/, '<w:sectPr>') + '</w:pPr>') : last.replace(/(<w:p\b[^>]*>)/, `$1<w:pPr>${sect.replace(/<w:sectPr[^>]*>/, '<w:sectPr>')}</w:pPr>`);
+  const g = seatOf(f).grid, sc = Math.max(1, ...g.map(r => r.length)), W = 16838 - 1134, cw = Math.floor(W / sc);
+  const rowH = Math.min(1500, Math.floor(7200 / g.length)), sz = rowH > 1000 ? 36 : rowH > 700 ? 30 : 24;
+  const v = formFields(f), ko = !!f.ko;
+  const run = (t, s, b) => `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${b ? '<w:b/>' : ''}<w:sz w:val="${s}"/><w:szCs w:val="${s}"/></w:rPr><w:t xml:space="preserve">${xesc(t)}</w:t></w:r>`;
+  const para = (inner, jc = 'left', after = 120) => `<w:p><w:pPr><w:spacing w:before="0" w:after="${after}"/><w:jc w:val="${jc}"/></w:pPr>${inner}</w:p>`;
+  const bd = '<w:tcBorders><w:top w:val="single" w:sz="12" w:color="000000"/><w:left w:val="single" w:sz="12" w:color="000000"/><w:bottom w:val="single" w:sz="12" w:color="000000"/><w:right w:val="single" w:sz="12" w:color="000000"/></w:tcBorders>';
+  const cell = (t, w, s, shade) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${bd}${shade ? '<w:shd w:val="clear" w:color="auto" w:fill="E6E6E6"/>' : ''}<w:vAlign w:val="center"/></w:tcPr>${para(run(t, s, shade), 'center', 0)}</w:tc>`;
+  const front = `<w:tbl><w:tblPr><w:tblW w:w="${Math.round(W * .46)}" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="${Math.round(W * .46)}"/></w:tblGrid><w:tr><w:trPr><w:trHeight w:val="500"/></w:trPr>${cell((ko ? '교실 앞쪽' : 'FRONT OF THE ROOM'), Math.round(W * .46), 24, true)}</w:tr></w:tbl>`;
+  const grid = `<w:tbl><w:tblPr><w:tblW w:w="${cw * sc}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${Array(sc).fill(`<w:gridCol w:w="${cw}"/>`).join('')}</w:tblGrid>${g.map(r => `<w:tr><w:trPr><w:trHeight w:val="${rowH}" w:hRule="exact"/></w:trPr>${Array.from({ length: sc }, (_, c) => cell(r[c] || '', cw, sz)).join('')}</w:tr>`).join('')}</w:tbl>`;
+  const head = para(run(ko ? '자리 배치도' : 'Seating chart', 40, true) + run('     ' + [v.cls, v.date, v.time, v.room ? (ko ? '교실 ' : 'Room ') + v.room : ''].filter(Boolean).join('   ·   '), 24), 'left', 240);
+  const oneCol = sect.replace(/<w:cols [^>]*\/>|<w:cols [\s\S]*?<\/w:cols>/, '<w:cols w:space="720"/>');
+  return xml.slice(0, pS) + ended + head + front + para('', 'left', 200) + grid + para(run(MADE_WITH, 12), 'right', 0) + oneCol + xml.slice(xml.indexOf('</w:sectPr>', sEnd) + 11);
+}
+
 /* single line spacing for every paragraph in a piece of Word XML (any spacing it had is replaced, so it is never doubled) */
 function singleSpacing(x){
   return x.replace(/<w:pPr>([\s\S]*?)<\/w:pPr>/g, (_, inner) => {
@@ -1381,6 +1504,7 @@ async function buildDocx(f){
   };
   const rowAt = (x, key) => { const k = x.indexOf(key); return k < 0 ? null : [x.lastIndexOf('<w:tr ', k), x.indexOf('</w:tr>', k) + 7]; };
   const dropRow = key => { const r = rowAt(xml, key); if (r) xml = xml.slice(0, r[0]) + xml.slice(r[1]); };
+  { const r = rowAt(xml, '{{LESSON}}'); const oth = v.OTHERS = isOff(f, 'others') ? '' : othersOf(f); if (r && oth) xml = xml.slice(0, r[0]) + xml.slice(r[0], r[1]).replace(/ w14:(paraId|textId)="[^"]*"/g, '').replace('>Lesson: </w:t>', '>Other teachers: </w:t>').replace('{{LESSON}}', '{{OTHERS}}') + xml.slice(r[0]); }
   if (isOff(f, 'lesson')) dropRow('{{LESSON}}');
   if (!f.ic.length) {
     /* every In Class box deleted: no In Class section at all */
@@ -1455,6 +1579,7 @@ async function buildDocx(f){
   /* the empty line Word needs after the last table is made tiny, so a full score table never pushes a blank second page */
   { const e = xml.lastIndexOf('</w:tbl>') + 8, pe = xml.indexOf('</w:p>', e);
     if (e > 7 && pe > e && xml.indexOf('<w:sectPr', e) > pe) xml = xml.slice(0, e) + xml.slice(e, pe).replace(/<w:pPr>[\s\S]*<\/w:pPr>/, '<w:pPr><w:pStyle w:val="MS"/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr>') + xml.slice(pe); }
+  xml = seatDocx(xml, f);
   if (f.ko) xml = koLabels(xml);
   xml = xml.replace(/\{\{(\w+)\}\}/g, (_, k) => xesc(v[k] ?? ''));
   const out = await JSZip.loadAsync(await zip.generateAsync({ type: 'uint8array' }));
@@ -1483,7 +1608,7 @@ async function offer(filename, data){
   catch (err) { $('#dlMsg').textContent = err?.code === 'declined' ? 'Download cancelled.' : err?.code === 'rate_limited' ? 'Another save is still open. Finish it, then try again.' : `Could not save: ${err?.message || err?.code || err}`; }
 }
 /* Korean lesson plans: form labels from a fixed list, the syllabus text translated by Claude once and remembered on this device */
-const KO_FORM = { 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Today’s homework': '오늘 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
+const KO_FORM = { 'Other teachers': '다른 담당 교사', 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Today’s homework': '오늘 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
 const KO_DOCX = [['Previous lesson’s homework', '지난 수업 숙제'], ['Today’s homework', '오늘 숙제'], ['    Extra Class Request', '    추가 수업 요청서'], ['Class: ', '반: '], ['Date: ', '날짜: '], ['Time: ', '시간: '], ['Classroom:', '강의실:'], ['Subject:', '과목:'], ['Teachers', '담당 교사'], ['From: ', '보내는 교사: '], ['To: {{TO}}', '받는 교사: {{TO}}'], ['Lesson: ', '수업 내용: '], ['In Class', '수업 활동'], ['Finished', '완료'], ['Homework', '숙제'], ['Name', '이름'], ['Attendance', '출석'], ['H/W', '숙제'], ['Part', '참여도'], ['icipation', ''], ['Word Test', '단어 시험']];
 function koLabels(xml){ for (const [en, ko] of KO_DOCX) xml = xml.split(`>${en}</w:t>`).join(`>${ko}</w:t>`); return xml; }
 const TR_STORE = 'lpb.ko.v1';
@@ -1606,7 +1731,7 @@ $('#dlAll').addEventListener('click', async () => {
       const out = await PDFLib.PDFDocument.create(); libCredit(out);
       for (const [i, f] of state.forms.entries()) {
         $('#dlMsg').textContent = `Making the PDF… ${i + 1} of ${N}`;
-        if (o.plans) { const img = await out.embedJpg(dataUrlBytes(await formImage(planView(f)))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 }); }
+        if (o.plans) { const img = await out.embedJpg(dataUrlBytes(await formImage(planView(f)))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 }); await addSeatPage(out, planView(f)); }
         if (o.mat) { const m = await materialsPdf(f, out); m.missing.forEach(x => skipped.add(x)); }
         if (o.extra || o.ak) for (const [n, d] of await extraFiles(f, o)) {
           if (!/\.pdf$/i.test(n)) continue;
@@ -2532,6 +2657,12 @@ const tclean = v => String(v ?? '').replace(/\s+/g, ' ').trim();
 const tcol = (r, key) => { for (const p of T_COLS[key]) { const i = r.findIndex(h => p.test(h)); if (i >= 0) return i; } return -1; };
 const thas = (r, key) => tcol(r, key) >= 0;
 /* -> Map code -> { code, names, kor, subject, time, room, hr } */
+/* "Integrated Reading: Avery" → "INTE: Avery", like the school's own plans */
+function shortSubjTeacher(x){
+  const m = String(x).match(/^(.*?):\s*(.+)$/); if (!m) return x;
+  const t = m[1].toLowerCase(), ab = [[/grammar/, 'G'], [/integrated/, 'INTE'], [/speech/, 'SPC'], [/debate/, 'DB'], [/toefl/, 'TOEFL'], [/speaking|voca/, 'SPV'], [/phonics/, 'PH'], [/language arts|pathway/, 'LA'], [/novel/, 'NOVEL'], [/writing/, 'W']].find(([re]) => re.test(t))?.[1];
+  return `${ab || m[1]}: ${m[2]}`;
+}
 function parseTopia(text){
   const lines = text.split(/\r?\n/), date = (lines.find(l => l.startsWith('#DATE')) || '').match(/(\d{4})-(\d\d)-(\d\d)/);
   const weekday = date ? new Date(+date[1], +date[2] - 1, +date[3]).getDay() : null;
@@ -2563,6 +2694,7 @@ function parseTopia(text){
     if (!e && !ko) continue; if (/^\d+$/.test(e) && !ko) continue;
     const k = get(current); k.names.push(e); k.kor.push(ko);
   }
+  for (const l of lines) { const m = l.match(/^#TEACHERS\s+([^\t]+)\t(.*)$/); if (m) { const t = tclean(m[1]).match(T_CLASS); get(t ? t[1].replace(/\s+/g, '') : tclean(m[1])).others = tclean(m[2]).split(/\s*,\s*/).map(shortSubjTeacher).join(', '); } }
   for (const k of out.values()) k.weekday = weekday;
   return out;
 }
@@ -2583,6 +2715,7 @@ function topiaImport(text, auto){
   /* "(m1)" classes meet Mon/Wed and "(t1)" Tue/Thu, so one pasted day is enough to know both */
   const pairOf = code => ({ m: [1, 3], t: [2, 4] })[(code.match(/\(([a-z])\d*\)/i) || [])[1]?.toLowerCase()] || [];
   const list = [...merged.values()].map(k => ({ ...k, days: [...new Set([...(topiaDays[k.code] || []), ...((topiaDays[k.code] || []).some(d => pairOf(k.code).includes(d)) ? pairOf(k.code) : [])])].sort(), fromTopia: true })).sort((a, b) => a.code.localeCompare(b.code));
+  for (const [code, k] of got) if (k.others) othersSet(keyOf(code), k.others, true);
   loadClasses(list);
   for (const c of state.classes) c.fromTopia = true;
   $('#topiaPaste').value = '';
@@ -2898,6 +3031,7 @@ function smRender1(){
       `<div class="sm-form">` + opts + `<label>${T('Class name', '반 이름')}<input id="smCls" value="${esc(sm.cls)}" placeholder="${T('e.g. V3_2', '예: V3_2')}"></label>` +
       `<label>${T('Your name', '내 이름')}<input id="smTeacher" value="${esc($('#teacher').value)}" placeholder="${T('e.g. Joseph', '예: Joseph')}"></label>` +
       `<label>${T('Receiving teacher (To)', '받는 교사 (To)')}<input id="smTo" value="${esc(sm.to)}" placeholder="${T('e.g. Eugene', '예: Eugene')}"></label>` +
+      `<label>${T('Other teachers', '다른 담당 교사')}<input id="smOthers" value="${esc(othersFor(smClassKey()))}" placeholder="${T('e.g. G: Avery, INTE: Aubrey', '예: G: Avery, INTE: Aubrey')}" title="${T('Filled in from TOPIA when you copy students. Saved for this class.', '학생을 복사하면 TOPIA에서 채워집니다. 이 반에 저장됩니다.')}"></label>` +
       `<label>${T('Date (first lesson)', '날짜 (첫 수업)')}<input type="date" id="smDate" value="${esc(sm.date)}"></label>` +
       `<label>${T('Time', '시간')}<input id="smTime" value="${esc(sm.time)}" placeholder="${T('e.g. 15:50-16:45', '예: 15:50-16:45')}"></label>` +
       `<label>${T('Room', '교실')}<input id="smRoom" value="${esc(sm.room)}" placeholder="${T('e.g. 402', '예: 402')}"></label>` +
@@ -2990,6 +3124,7 @@ function smSylEntry(s){
   }
   return e;
 }
+function smClassKey(){ return (sm.cls.trim() || `${lvLabel(sm.lv)}_${SM_ABBR[sm.subj] || ''}`).replace(/[^\w\-]+/g, '_'); }
 function smBuild(){
   const s = smSyl(sm.lv, sm.subj), names = smNames(), subj = SM_SUBJ[sm.subj][0];
   const key = (sm.cls.trim() || `${lvLabel(sm.lv)}_${SM_ABBR[sm.subj]}`).replace(/[^\w\-]+/g, '_');
@@ -3132,7 +3267,7 @@ async function smBooks(){
 }
 /* small pictures of each plan as it will print; click one to see it bigger */
 const smThumbCache = new Map(); let smThumbRun = 0, smThumbTimer = 0;
-const smThumbKey = f => sm.planLang + JSON.stringify({ ...f, date: f.date ? iso(f.date) : '' });
+const smThumbKey = f => sm.planLang + JSON.stringify({ ...f, others: othersOf(f), date: f.date ? iso(f.date) : '' });
 async function smThumbs(){
   const run = ++smThumbRun, forms = sm.forms;
   try {
@@ -3214,7 +3349,7 @@ async function smDownload(groups, mode){
       const out = await PDFLib.PDFDocument.create(); libCredit(out);
       for (const [i, f] of forms.entries()) {
         smSay(T(`Making the PDF… ${i + 1} of ${forms.length}`, `PDF 만드는 중… ${forms.length}개 중 ${i + 1}`));
-        const img = await out.embedJpg(dataUrlBytes(await formImage(planView(f)))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 });
+        const img = await out.embedJpg(dataUrlBytes(await formImage(planView(f)))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 }); await addSeatPage(out, planView(f));
         if (o.mat) { const m = await materialsPdf(f, out); m.missing.forEach(x => skipped.add(x)); }
         if (o.extra) for (const [n, d] of await extraFiles(f, o)) {
           if (!/\.pdf$/i.test(n)) continue;
@@ -3331,6 +3466,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('input', e =>
   else if (t.id === 'smCls') sm.cls = t.value;
   else if (t.id === 'smTeacher') { $('#teacher').value = t.value; save(); }
   else if (t.id === 'smTo') sm.to = t.value;
+  else if (t.id === 'smOthers') othersSet(smClassKey(), t.value);
   else if (t.id === 'smTime') sm.time = t.value;
   else if (t.id === 'smRoom') sm.room = t.value;
   else if (t.id === 'smNames') { sm.names = t.value; if (t.value.trim()) sm.listCls = ''; }
