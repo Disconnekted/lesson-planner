@@ -2500,7 +2500,8 @@ function unitsIn(text){ return [...String(text).matchAll(/\bUnit\s*0?(\d+(?:\.\d
 function hasWords(text, w){ return new RegExp(`(^|[^A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s_-]+/g, '[\\s_-]*')}(?![A-Za-z0-9])`, 'i').test(text); }
 function dayExtras(f, s){
   const text = [f.lesson, ...f.ic.map(r => r.title), ...f.hw].join(' | ');
-  const [lessonPart, vocaPart = ''] = f.lesson.split(/Voca test:/i);
+  let [lessonPart, vocaPart = ''] = f.lesson.split(/Voca test:/i);
+  if (!vocaPart) vocaPart = f.ic.map(r => r.title).filter(t => /voca(bulary)?\s*test|word\s*test|단어\s*시험/i.test(t)).join(' | ');
   const mt = { test: new Set(), prep: new Set() };
   for (const m of text.matchAll(MT_RE)) (m[1] ? mt.prep : mt.test).add(ROMAN[m[2].toLowerCase()]);
   const lessonUnits = unitsIn([lessonPart, ...f.ic.map(r => r.title)].join(' | ').replace(MT_RE, ' '));
@@ -3150,7 +3151,7 @@ function smRender1(){
     h = `<h2>${T('Check and download', '확인 및 다운로드')}</h2><p class="sub">${esc(T(smLabelOf(sm), smLabelKo(sm)))} · ${T(`${sm.forms.length} lesson plan${sm.forms.length === 1 ? '' : 's'} ready.`, `수업 계획서 ${sm.forms.length}개가 준비됐습니다.`)}</p>` +
       `<div class="sm-opts"><div><b>${T('Plan language', '계획서 언어')}</b><div class="sm-seg">${[['en', 'English'], ['ko', '한국어'], ['koall', T('All Korean', '모두 한국어')]].map(([v, t]) => `<button type="button" data-pl="${v}" aria-pressed="${sm.planLang === v}">${t}</button>`).join('')}</div>${sm.planLang === 'ko' ? `<div class="hint" style="margin-top:4px">${T('Book and activity names stay in English, as printed in the books.', '교재와 활동 이름은 책에 쓰인 대로 영어로 둡니다.')}</div>` : sm.planLang === 'koall' ? `<div class="hint" style="margin-top:4px">${T('Everything in Korean, including book and activity names. Student names stay as they are.', '교재·활동 이름까지 모두 한국어로 씁니다. 학생 이름은 그대로 둡니다.')}</div>` : ''}</div>` +
       `<div><b>${T('File type', '파일 형식')}</b><div class="sm-seg">${fmts.map(([v, en, ko]) => `<button type="button" data-fmt="${v}" aria-pressed="${sm.fmt === v}">${T(en, ko)}</button>`).join('')}</div></div>` +
-      (s ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="sm-kinds" role="group" aria-label="${T('What to add', '넣을 자료')}">${MAT_KINDS.map(([k, en, ko]) => `<label><input type="checkbox" data-matk="${k}" ${matOn(k) ? 'checked' : ''}> ${T(en, ko)}</label>`).join('')}</div><div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + smSeatHtml() + '</div>' +
+      (s || sm.forms.some(f => f.sylId) ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="sm-kinds" role="group" aria-label="${T('What to add', '넣을 자료')}">${MAT_KINDS.map(([k, en, ko]) => `<label><input type="checkbox" data-matk="${k}" ${matOn(k) ? 'checked' : ''}> ${T(en, ko)}</label>`).join('')}</div><div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + smSeatHtml() + '</div>' +
       `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(isOff(f, 'lesson') ? f.cls || f.key : f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc((isOff(f, 'hw') ? [] : f.hw).join(' · ') || '–')}</div></div>`).join('')}` +
       `<details id="smEdit" ${sm.editOpen ? 'open' : ''}><summary>${T('Change something on a plan', '계획서 내용 고치기')}</summary><div class="cards" id="smCards" style="margin-top:10px">${sm.forms.map((f, i) => cardHtml(f, i)).join('')}</div></details></div>`;
   }
@@ -3227,6 +3228,15 @@ function smSylEntry(s){
   }
   return e;
 }
+/* the course a plan's books and tests come from: the built-in syllabus, or (no syllabus for this subject) the level and subject alone */
+function smCourseEntry(){
+  const s = smSyl(sm.lv, sm.subj); if (s) return smSylEntry(s);
+  const id = `c_${sm.sem}_${sm.lv}_${sm.subj}`; let e = SM_SYLS.find(x => x.id === id);
+  if (!e) { e = { id, key: id, name: '', file: null, note: '', code: sm.lv + sm.sem, course: SM_FULL[sm.subj], subject: SM_FULL[sm.subj], days: {}, status: 'ok', builtin: true, voca: false }; SM_SYLS.push(e); }
+  return e;
+}
+/* book pages named anywhere in a plan's lesson, In Class boxes or homework (for typed lessons and edited boxes) */
+function autoMat(f){ return dayPages({ inClass: [{ title: f.lesson || '' }, ...(f.ic || [])], homework: f.hw || [] }, hwBookFor(sylById(f.sylId))); }
 function smClassKey(){ return (sm.cls.trim() || `${lvLabel(sm.lv)}_${SM_ABBR[sm.subj] || ''}`).replace(/[^\w\-]+/g, '_'); }
 function smBuild(){
   const s = smSyl(sm.lv, sm.subj), names = smNames(), subj = SM_SUBJ[sm.subj][0];
@@ -3237,7 +3247,9 @@ function smBuild(){
   if (!s) {
     const ic = sm.own.ic.map(t => ({ title: t.trim(), note: '' }));
     const hw = sm.own.hw.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 5);
-    sm.forms = [{ ...base, date: smDates(1)[0] || null, day: '', lesson: sm.own.lesson.trim(), ic, hw, sylName: '', hasRow: null, sylId: '', mat: '', cols: { hw: '', c3: 'Homework Completion', c4: 'Word Test' }, own: true }];
+    sm.forms = [{ ...base, date: smDates(1)[0] || null, day: '', lesson: sm.own.lesson.trim(), ic, hw, sylName: '', hasRow: null, sylId: smCourseEntry().id, mat: '', cols: { hw: '', c3: 'Homework Completion', c4: 'Word Test' }, own: true }];
+    sm.forms[0].mat = autoMat(sm.forms[0]);
+    if (sm.books) smBooks();
     return;
   }
   const syl = smSylEntry(s), list = [...sm.days].sort((a, b) => a - b), dates = smDates(list.length);
@@ -3288,9 +3300,11 @@ function smBuildTopia(base, list, dates){
     const short = t => t.length > 60 && /\s-\s/.test(t) ? t.split(/\s+-\s+/)[0].replace(/^Complete\s+/i, '').replace(/^\w/, c => c.toUpperCase()) : t;
     const phw = (prev?.homework || []).map(x => short(x.text)).slice(0, 5);
     return { ...base, date: d || dates[i] || null, day: n, lesson: `${sm.tsyl.subj ? sm.tsyl.subj + ' ' : ''}Lesson ${n}${r.voca ? '  ·  Voca test: ' + r.voca : ''}`,
-      ic: ic.slice(0, IC_MAX), hw: r.homework.map(x => short(x.text)).slice(0, 5), phw, sylName: 'TOPIA syllabus', hasRow: !!ss[n], sylId: '', mat: '',
+      ic: ic.slice(0, IC_MAX), hw: r.homework.map(x => short(x.text)).slice(0, 5), phw, sylName: 'TOPIA syllabus', hasRow: !!ss[n], sylId: smCourseEntry().id, mat: '',
       cols: { hw: phw.slice(0, 3).map(h => h.split(/\s+-\s+/)[0].replace(/^Complete\s+/i, '').replace(/^\w/, c => c.toUpperCase())).map(h => h.replace(/^Pages?\s+(\d)/i, 'p.$1').split(/\s+/).slice(0, 2).join(' ').replace(/:$/, '')).map(h => h.length > 18 ? h.slice(0, 17) + '…' : h).join(' / '), c3: 'Homework Completion', c4: 'Word Test' } };
   });
+  for (const f of sm.forms) f.mat = autoMat(f);
+  if (sm.books) smBooks();
 }
 function smTakeSyllabus(txt){
     if (!txt.startsWith('#TOPIA-SYLLABUS')) { sm.sylMsg = ['That isn’t from the Copy syllabus bookmark. Click it on the TOPIA Syllabus page, then Copy, then paste here.', 'Copy syllabus 북마크에서 복사한 내용이 아닙니다. TOPIA 계획표 페이지에서 누른 뒤 Copy를 누르고 여기에 붙여 넣으세요.']; return smRender(); }
@@ -3585,6 +3599,9 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('input', e =>
     else if (t.dataset.k === 'phw') f.phw = t.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
     else if (t.dataset.k === 'hw') f.hw = t.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5);
     else if (t.dataset.k) f[t.dataset.k] = t.value;
+    // pages typed into the boxes become the book pages, until the teacher writes the Book pages line by hand
+    if (t.dataset.k === 'mat') f.matHand = true;
+    else if (!f.matHand && !isOff(f, 'mat') && (t.dataset.ic || t.dataset.k === 'hw' || t.dataset.k === 'lesson')) { const m = autoMat(f); if (m && m !== f.mat) { f.mat = m; const el = card.querySelector('[data-k="mat"]'); if (el) el.value = m; } }
     clearTimeout(smThumbTimer); smThumbTimer = setTimeout(smThumbs, 700);
     return;
   }
