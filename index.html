@@ -3049,7 +3049,7 @@ function smAutoSubj(){ return !!(sm.listCls && sm.subj && smSubjOf(state.classes
 function smSay(t){ $('#smMsg').textContent = t || ''; }
 
 function smRender(){
-  try { smRender1(); } catch (err) { console.error(err); const m = $('#smMsg'); if (m) m.textContent = T('Something went wrong on this step: ', '이 단계에서 오류가 났습니다: ') + (err?.message || err); }
+  try { smRender1(); smSrcGuide(); } catch (err) { console.error(err); const m = $('#smMsg'); if (m) m.textContent = T('Something went wrong on this step: ', '이 단계에서 오류가 났습니다: ') + (err?.message || err); }
 }
 function smRender1(){
   if (!$('#simple')) return;
@@ -3643,7 +3643,7 @@ const TOUR_S = [
   { sel: ['#smCard .sm-mycls'], opt: true,
     en: ['Your classes', 'Click a class. Its students, time and room go on the plan for you.'],
     ko: ['내 반', '반을 누르세요. 학생, 시간, 교실이 계획서에 자동으로 들어갑니다.'] },
-  { sel: ['#smCard .sm-fold', '#smBelow .sm-fold'], opt: true,
+  { sel: ['#smCard .sm-fold:has(#smPaste)', '#smBelow .sm-fold:has(#smPaste)'], opt: true,
     en: ['Classes from TOPIA', 'On the TOPIA Attendance page, click the TOPIA Helper bookmark, then Gradesheet ▸ Copy students ▸ Copy for name tags. Paste here with Ctrl+V. No list? Use “Or pick a level”.'],
     ko: ['TOPIA에서 반 가져오기', 'TOPIA 출석 페이지에서 TOPIA Helper 북마크를 누르고 Gradesheet ▸ Copy students ▸ Copy for name tags를 누르세요. 여기에 Ctrl+V로 붙여 넣으면 됩니다. 명단이 없으면 “또는 레벨 고르기”를 쓰세요.'] },
   { sel: ['.sm-nav'], prefer: 'top', pad: 8,
@@ -3662,11 +3662,38 @@ const TOUR_S = [
     en: ['That’s it!', '한국어 / English switches the page language, and ? brings this tour back any time.'],
     ko: ['끝!', '한국어 / English로 화면 언어를 바꾸고, ?를 누르면 언제든 이 안내를 다시 볼 수 있습니다.'] },
 ];
+/* pops up by itself the first time a teacher reaches the Lesson step: where the lessons come from */
+const smHasSyl = () => { try { return !!smSyl(sm.lv, sm.subj); } catch { return false; } };
+const TOUR_SRC = [
+  { sel: ['#smCard .sm-src'], when: smHasSyl, prefer: 'bottom', pad: 8,
+    en: ['Where do the lessons come from?', 'Built-in syllabus: the school syllabus is already in Lesson Planner, so you only click the Day. TOPIA Syllabus page: copies the lessons your class has on TOPIA (진도와 과제), for when your class follows those instead.'],
+    ko: ['수업 내용은 어디서 가져오나요?', '내장 계획표: 학원 계획표가 레슨 플래너에 이미 들어 있어 Day만 누르면 됩니다. TOPIA 계획표 페이지: 반이 TOPIA(진도와 과제)의 수업을 따를 때, 그 회차를 그대로 가져옵니다.'] },
+  { sel: ['#smCard .sm-src'], when: () => !smHasSyl(), prefer: 'bottom', pad: 8,
+    en: ['Where do the lessons come from?', 'This subject has no built-in syllabus. Type my own: write the lesson yourself. TOPIA Syllabus page: copies the lessons your class has on TOPIA (진도와 과제).'],
+    ko: ['수업 내용은 어디서 가져오나요?', '이 과목은 내장 계획표가 없습니다. 직접 입력: 수업 내용을 직접 씁니다. TOPIA 계획표 페이지: 반의 TOPIA(진도와 과제) 회차를 그대로 가져옵니다.'] },
+  { sel: ['#smCard .sm-days'], opt: true, when: () => (sm.src || 'built') === 'built', prefer: 'bottom',
+    en: ['Click the Day', 'Click one Day, or several Days for a whole week. “next” marks the Day after your last plan.'],
+    ko: ['Day 누르기', 'Day를 하나 누르거나, 한 주 치는 여러 개 누르세요. “다음” 표시는 지난 계획서 다음 Day입니다.'] },
+  { sel: ['#smCard .sm-fold'], opt: true, when: () => sm.src === 'topia',
+    en: ['Copy the lessons from TOPIA', 'One time only, drag Copy syllabus onto your bookmarks bar. Then click Open TOPIA 진도와 과제, choose the class and subject there and click Copy syllabus. The lessons come back here.'],
+    ko: ['TOPIA에서 회차 가져오기', '처음 한 번만 Copy syllabus를 북마크바로 끌어다 놓으세요. 그다음 TOPIA 진도와 과제 열기를 누르고, 반과 과목을 고른 뒤 Copy syllabus를 누르면 회차가 여기로 들어옵니다.'] },
+  { sel: ['#smCard [data-src="topia"]'], opt: true, when: () => (sm.src || 'built') === 'built', prefer: 'bottom', pad: 8,
+    en: ['Using TOPIA instead?', 'Click TOPIA Syllabus page and the steps for copying the lessons show up. You can switch back any time.'],
+    ko: ['TOPIA를 쓰려면?', 'TOPIA 계획표 페이지를 누르면 회차를 가져오는 방법이 나옵니다. 언제든 다시 바꿀 수 있습니다.'] },
+];
+TOUR_SRC.key = 'lpb.toured.src';
+TOUR_S.splice(TOUR_S.findIndex(x => x.sel?.[0] === '.sm-nav') + 1, 0, { sel: ['#smCard .sm-src'], opt: true, prefer: 'bottom', pad: 8,
+  en: ['Where the lessons come from', 'Built-in syllabus uses the school syllabus already in Lesson Planner. TOPIA Syllabus page copies your class’s lessons from TOPIA (진도와 과제).'],
+  ko: ['수업 내용 가져오기', '내장 계획표는 레슨 플래너에 들어 있는 학원 계획표를 씁니다. TOPIA 계획표 페이지는 반의 TOPIA(진도와 과제) 회차를 가져옵니다.'] });
+function smSrcGuide(){
+  try { if (tourAt >= 0 || sm.at !== 2 || !document.body.classList.contains('simple') || localStorage.getItem(TOUR_SRC.key) || !localStorage.getItem('lpb.toured')) return; } catch { return; }
+  setTimeout(() => { if (tourAt < 0 && sm.at === 2 && $('#smCard .sm-src')) tourStart(TOUR_SRC); }, 450);
+}
 let TOURX = TOUR;
 let tourAt = -1;
 const LL = (en, ko) => lang === 'ko' ? ko : en;
-function tourStart(){
-  TOURX = document.body.classList.contains('simple') ? TOUR_S.filter(x => !x.drive || driveOn()) : TOUR;
+function tourStart(list){
+  TOURX = Array.isArray(list) ? list : document.body.classList.contains('simple') ? TOUR_S.filter(x => !x.drive || driveOn()) : TOUR;
   if (!$('#tour-shade')) document.body.insertAdjacentHTML('beforeend',
     '<div id="tour-shade"></div><div id="tour-ring"></div><div id="tour-tip" role="dialog" aria-live="polite"><span class="tour-arrow"></span><span class="tour-hand"></span><h3></h3><p></p>' +
     '<div class="tour-nav"><span class="tour-count"></span><button type="button" class="tour-skip"></button><button type="button" class="small tour-back"></button><button type="button" class="small tour-next"></button></div></div>');
@@ -3675,8 +3702,9 @@ function tourStart(){
 }
 function tourEnd(){
   ['tour-shade', 'tour-ring', 'tour-tip'].forEach(id => document.getElementById(id)?.remove());
-  tourAt = -1; try { localStorage.setItem('lpb.toured', '1'); } catch {}
+  const key = TOURX.key || 'lpb.toured'; tourAt = -1; try { localStorage.setItem(key, '1'); } catch {}
 }
+function tourShows(x){ return (!x.when || x.when()) && (!x.opt || tourTarget(x).length > 0); }
 function tourTarget(step){
   const vis = el => el && el.getClientRects().length, sels = [].concat(step.sel || []);
   if (step.union) return sels.map(q => document.querySelector(q)).filter(vis);
@@ -3684,17 +3712,17 @@ function tourTarget(step){
   return [];
 }
 function tourGo(i, dir = i < tourAt ? -1 : 1){
-  while (i >= 0 && i < TOURX.length && TOURX[i].opt && !tourTarget(TOURX[i]).length) i += dir;  // a step whose part isn't on screen now is skipped
+  while (i >= 0 && i < TOURX.length && !tourShows(TOURX[i])) i += dir;  // a step whose part isn't on screen now is skipped
   if (i < 0) return; if (i >= TOURX.length) return tourEnd();
   tourAt = i; const step = TOURX[i], els = tourTarget(step);
   if (els[0]) els[0].scrollIntoView({ block: 'center', behavior: 'instant' });
   const [title, body] = lang === 'ko' ? step.ko : step.en, tip = $('#tour-tip');
   tip.querySelector('h3').textContent = title; tip.querySelector('p').textContent = body;
-  const shown = TOURX.filter(x => !x.opt || tourTarget(x).length), n = shown.indexOf(step), last = n === shown.length - 1;  // count only the steps shown now
+  const shown = TOURX.filter(tourShows), n = shown.indexOf(step), last = n === shown.length - 1;  // count only the steps shown now
   tip.querySelector('.tour-count').textContent = `${n + 1} / ${shown.length}`;
   tip.querySelector('.tour-skip').textContent = last ? '' : LL('Skip tour', '건너뛰기');
   tip.querySelector('.tour-back').textContent = LL('Back', '이전'); tip.querySelector('.tour-back').style.visibility = n ? 'visible' : 'hidden';
-  tip.querySelector('.tour-next').textContent = last ? LL('Done', '완료') : n ? LL('Next', '다음') : LL('Start', '시작');
+  tip.querySelector('.tour-next').textContent = last ? LL('Done', '완료') : n || TOURX.key ? LL('Next', '다음') : LL('Start', '시작');
   requestAnimationFrame(() => { tourPlace(); tip.querySelector('.tour-next').focus({ preventScroll: true }); });
 }
 function tourPlace(){
@@ -3733,7 +3761,7 @@ function tourPlace(){
 window.addEventListener('resize', tourPlace);
 document.addEventListener('scroll', tourPlace, true);
 document.addEventListener('keydown', e => { if (tourAt < 0) return; if (e.key === 'Escape') tourEnd(); else if (e.key === 'ArrowRight') tourGo(tourAt + 1); else if (e.key === 'ArrowLeft') tourGo(tourAt - 1); });
-$('#tourBtn').addEventListener('click', tourStart);
+$('#tourBtn').addEventListener('click', () => tourStart());
 /* using the page through the spotlight ends the tour, so the shade never stays over the next screen */
 document.addEventListener('click', e => { if (tourAt >= 0 && !e.target.closest('#tour-tip, #tourBtn')) tourEnd(); }, true);
 try { if (!localStorage.getItem('lpb.toured')) setTimeout(tourStart, 500); } catch {}
