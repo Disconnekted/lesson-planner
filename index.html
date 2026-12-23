@@ -154,6 +154,7 @@ body:not(.simple) .simp{display:none!important}
 .sm-seg button{border:0;border-radius:0;font-size:15px;padding:10px 16px;background:transparent}
 .sm-seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
 .sm-cline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;color:var(--muted);font-size:14px}.sm-cline b{color:var(--ink)}.sm-cline button{margin-left:4px}
+.sm-details{margin:0 0 18px;padding-bottom:14px;border-bottom:1px solid var(--line, #e3e6ec)}.sm-details .sm-h3{margin-top:0}
 .sm-src{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}.sm-src>b{font-size:14px}
 .sm-topia{border:1.5px dashed var(--line);border-radius:10px;padding:12px 14px;background:var(--paper)}
 .sm-topia ol{margin:6px 0 8px;padding-left:20px;display:grid;gap:4px;font-size:14px}
@@ -691,7 +692,7 @@ $('#autoRows').addEventListener('click', e => {
   const b = e.target.closest('.aDel'); if (!b) return;
   const row = b.closest('.autorow'), next = row.nextElementSibling; row.remove();
   const blank = !$('#autoRows .autorow'); if (blank) $('#autoRows').innerHTML = autoRowHtml(); saveAutoRows();
-  offerUndo(T('Level removed.', '레벨을 뺐습니다.'), () => { if (blank) $('#autoRows').innerHTML = ''; $('#autoRows').insertBefore(row, next && next.isConnected ? next : null); saveAutoRows(); });
+  offerUndo(['Level removed.', '레벨을 뺐습니다.'], () => { if (blank) $('#autoRows').innerHTML = ''; $('#autoRows').insertBefore(row, next && next.isConnected ? next : null); saveAutoRows(); });
 });
 $('#autoRows').addEventListener('change', saveAutoRows);
 $('#autoForm').addEventListener('submit', async e => {
@@ -1444,11 +1445,11 @@ function seatEditorHtml(f, tr = T){
 }
 function seatClick(b, f, redraw){
   const op = b.dataset.seatop;
-  if (op === 'reset') { const was = seatAll()[f.key]; seatSaveFor(f.key, null); if (was) offerUndo(T('Seating chart started again.', '자리 배치도를 다시 만들었습니다.'), () => { seatSaveFor(f.key, was); redraw(); }); return; }
+  if (op === 'reset') { const was = seatAll()[f.key]; seatSaveFor(f.key, null); if (was) offerUndo(['Seating chart started again.', '자리 배치도를 다시 만들었습니다.'], () => { seatSaveFor(f.key, was); redraw(); }); return; }
   seatChange(f, s => {
     const sc = Math.max(1, ...s.grid.map(r => r.length));
     if (op === 'row+') s.grid.push(Array(sc).fill(''));
-    if (op === 'row-' && s.grid.length > 1) { const last = s.grid[s.grid.length - 1]; if (last.some(Boolean)) offerUndo(T('Row removed.', '줄을 뺐습니다.'), () => { seatChange(f, t => t.grid.push(last)); redraw(); }); s.grid.pop(); }
+    if (op === 'row-' && s.grid.length > 1) { const last = s.grid[s.grid.length - 1]; if (last.some(Boolean)) offerUndo(['Row removed.', '줄을 뺐습니다.'], () => { seatChange(f, t => t.grid.push(last)); redraw(); }); s.grid.pop(); }
     /* fewer or more columns: everyone keeps their order and moves to the next row, nobody is lost */
     if ((op === 'col+' && sc < 8) || (op === 'col-' && sc > 1)) {
       const n = op === 'col+' ? sc + 1 : sc - 1, flat = s.grid.flatMap(r => Array.from({ length: sc }, (_, c) => r[c] || ''));
@@ -1463,7 +1464,7 @@ let seatSel = null, seatDrag = null, seatDropAt = 0;
 function seatSwap(f, a, b, redraw){
   if (a.r === b.r && a.c === b.c) return;
   seatChange(f, s => { const sc = Math.max(1, ...s.grid.map(r => r.length)); s.grid.forEach(r => { while (r.length < sc) r.push(''); }); const x = s.grid[a.r][a.c]; s.grid[a.r][a.c] = s.grid[b.r][b.c]; s.grid[b.r][b.c] = x; });
-  offerUndo(T('Seats swapped.', '자리를 바꿨습니다.'), () => { seatChange(f, s => { const x = s.grid[a.r][a.c]; s.grid[a.r][a.c] = s.grid[b.r][b.c]; s.grid[b.r][b.c] = x; }); redraw(); });
+  offerUndo(['Seats swapped.', '자리를 바꿨습니다.'], () => { seatChange(f, s => { const x = s.grid[a.r][a.c]; s.grid[a.r][a.c] = s.grid[b.r][b.c]; s.grid[b.r][b.c] = x; }); redraw(); });
   redraw();
 }
 const seatAt = el => { const [r, c] = el.dataset.seat.split(',').map(Number); return { r, c }; };
@@ -2835,6 +2836,7 @@ function setLang(l){
   $('#langBtn').textContent = l === 'ko' ? 'English' : '한국어';
   if (window.smReady) smRender();
   window.installUi?.();
+  try { if (!$('#undoBar').hidden) undoText(); } catch {}
   const s = loadSaved(); s.lang = l; try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {}
 }
 new MutationObserver(ms => { if (lang !== 'ko') return; for (const m of ms) { if (m.type === 'characterData') { const n = m.target; if (!originals.has(n) || n.nodeValue.trim() !== trText(originals.get(n).trim())) { originals.delete(n); translateTree(n.parentElement || document.body); } } else m.addedNodes.forEach(n => translateTree(n.nodeType === 3 ? n.parentElement : n)); } })
@@ -3092,9 +3094,6 @@ function smRender1(){
   const s = smSyl(sm.lv, sm.subj);
   let h = '', below = '';
   if (sm.at === 0) {
-    const mine = state.classes.filter(c => smLevelOf(c.code) === sm.lv), rest = state.classes.filter(c => smLevelOf(c.code) !== sm.lv);
-    const optOf = c => `<option value="${esc(c.code)}" ${c.code === sm.listCls ? 'selected' : ''}>${esc(keyOf(c.code))} · ${(c.names || []).length} ${T((c.names || []).length === 1 ? 'student' : 'students', '명')}</option>`;
-    const opts = state.classes.length ? `<label class="wide">${T('Students', '학생')}<select id="smList"><option value="">${T('None', '선택 안 함')}</option>${mine.map(optOf).join('')}${rest.length ? `<optgroup label="${T('Other levels', '다른 레벨')}">${rest.map(optOf).join('')}</optgroup>` : ''}</select></label>` : '';
     const topia = `<div class="wide sm-topia"><ol><li><span title="${T('Copy students bookmarks you already have still work.', '이미 있는 Copy students 북마크도 그대로 됩니다.')}">${T('One time only: set up <b>TOPIA Helper</b>, one bookmark for all the TOPIA tools.', '처음 한 번만: TOPIA 도구를 모두 담은 북마크 <b>TOPIA Helper</b>를 설정하세요.')}</span><div class="bar" style="margin:6px 0 2px"><button type="button" class="small" data-helper="1">${T('Set up TOPIA Helper', 'TOPIA Helper 설정')}</button></div></li>
       <li>${T('Click <b>Open TOPIA Attendance</b>, then TOPIA Helper in the bookmarks bar, then <b>Copy students</b>.', '<b>TOPIA 출석 열기</b>를 누른 뒤 북마크바의 TOPIA Helper를 누르고 <b>학생 복사</b>를 누르세요.')}<div class="bar" style="margin:6px 0 2px"><button type="button" class="small" data-topiaopen="att">${T('Open TOPIA Attendance', 'TOPIA 출석 열기')}</button></div></li>
       <li>${T('Click <b>Copy for name tags</b> in the red box and paste here:', '빨간 상자에서 <b>이름표용 복사</b>를 누르고 여기에 붙여 넣으세요:')}</li></ol>
@@ -3106,15 +3105,7 @@ function smRender1(){
       (myc.length && sm.pasteMsg ? `<p class="hint" style="margin:0 0 6px">${esc(Array.isArray(sm.pasteMsg) ? T(...sm.pasteMsg) : sm.pasteMsg)}</p>` : '') +
       (myc.length ? `<div class="sm-group"><h3>${T('Your classes from TOPIA', 'TOPIA에서 가져온 내 반')}</h3><div class="sm-grid sm-mycls">${state.classes.filter(c => smLevelOf(c.code)).map(c => { const k = keyOf(c.code), done = sm.batch.some(x => x.listCls === c.code); return `<button type="button" class="sm-btn" data-mycls="${esc(c.code)}" aria-pressed="${sm.listCls === c.code}">${esc(k)}<small>${done ? T('✓ in this set', '✓ 묶음에 있음') : esc([smSubjOf(c.subject, smLevelOf(c.code)) ? T(...SM_SUBJ[smSubjOf(c.subject, smLevelOf(c.code))]) : '', c.time].filter(Boolean).join(' · '))}</small></button>`; }).join('')}</div></div>` : '') +
       (myc.length ? '' : folds) +
-      (sm.lv ? `<h3 class="sm-h3">${T('Class details', '반 정보')} · ${esc(sm.cls.trim() || lvLabel(sm.lv))}</h3><p class="sub" title="${T('Anything left blank stays blank on the plan to write by hand.', '비워 둔 칸은 계획서에서도 빈칸으로 남아 손으로 쓸 수 있습니다.')}">${T('All optional.', '모두 선택 사항입니다.')}</p>` +
-      `<div class="sm-form">` + opts + `<label>${T('Class name', '반 이름')}<input id="smCls" value="${esc(sm.cls)}" placeholder="${T('e.g. V3_2', '예: V3_2')}"></label>` +
-      `<label>${T('Your name', '내 이름')}<input id="smTeacher" value="${esc($('#teacher').value)}" placeholder="${T('e.g. Joseph', '예: Joseph')}"></label>` +
-      `<label>${T('Receiving teacher (To)', '받는 교사 (To)')}<input id="smTo" value="${esc(sm.to)}" placeholder="${T('e.g. Eugene', '예: Eugene')}"></label>` +
-      `<label>${T('Other teachers', '다른 담당 교사')}<input id="smOthers" value="${esc(othersFor(smClassKey()))}" placeholder="${T('e.g. G: Avery, INTE: Aubrey', '예: G: Avery, INTE: Aubrey')}" title="${T('Filled in from TOPIA when you copy students. Saved for this class.', '학생을 복사하면 TOPIA에서 채워집니다. 이 반에 저장됩니다.')}"></label>` +
-      `<label>${T('Date (first lesson)', '날짜 (첫 수업)')}<input type="date" id="smDate" value="${esc(sm.date)}"></label>` +
-      `<label>${T('Time', '시간')}<input id="smTime" value="${esc(sm.time)}" placeholder="${T('e.g. 15:50-16:45', '예: 15:50-16:45')}"></label>` +
-      `<label>${T('Room', '교실')}<input id="smRoom" value="${esc(sm.room)}" placeholder="${T('e.g. 402', '예: 402')}"></label>` +
-     `<details class="wide" ${sm.names ? 'open' : ''}><summary style="cursor:pointer;font-weight:700;font-size:14px">${T('Or type the students yourself', '또는 학생 이름 직접 입력')}</summary><textarea id="smNames" rows="4" style="margin-top:6px" placeholder="${T('One per line, e.g. Daniel (권도윤)', '한 줄에 한 명씩, 예: Daniel (권도윤)')}">${esc(sm.names)}</textarea></details></div>` : '');
+      (sm.lv ? smDetailsHtml() : '');
   } else if (sm.at === 1) {
     h = `<h2>${T('Which subject?', '어떤 과목인가요?')}</h2><p class="sub">${T('Semester ' + sm.sem, sm.sem + ' 학기')} · ${lvLabel(sm.lv)} · ${T(lvTitle(sm.lv), lvTitle(sm.lv))}</p><div class="sm-grid wide">` +
       smSubjects(sm.lv).map(k => { const y = smSyl(sm.lv, k); return `<button type="button" class="sm-btn" data-subj="${k}" aria-pressed="${sm.subj === k}">${T(...SM_SUBJ[k])}<small>${y ? T(`Syllabus: ${smDayCount(y)} days`, `계획표: ${smDayCount(y)}일`) : T('Type your own lesson', '수업 내용 직접 입력')}</small></button>`; }).join('') + '</div>';
@@ -3148,7 +3139,7 @@ function smRender1(){
       `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(isOff(f, 'lesson') ? f.cls || f.key : f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc((isOff(f, 'hw') ? [] : f.hw).join(' · ') || '–')}</div></div>`).join('')}` +
       `<details id="smEdit" ${sm.editOpen ? 'open' : ''}><summary>${T('Change something on a plan', '계획서 내용 고치기')}</summary><div class="cards" id="smCards" style="margin-top:10px">${sm.forms.map((f, i) => cardHtml(f, i)).join('')}</div></details></div>`;
   }
-  if (sm.at === 2) h = (smAutoSubj() ? `<div class="sm-cline"><span><b>${esc(sm.cls.trim() || lvLabel(sm.lv))}</b> · ${T(...SM_SUBJ[sm.subj])}${sm.time ? ' · ' + esc(sm.time) : ''}${sm.room ? ' · ' + T('Room', '교실') + ' ' + esc(sm.room) : ''}</span><button type="button" class="small" data-goto="0" title="${T('Change the class, date, teacher names or students', '반, 날짜, 교사 이름, 학생 바꾸기')}">${T('Class details', '반 정보')}</button></div>` : '') + `<div class="sm-src"><b>${T('Lessons from', '수업 내용')}</b><div class="sm-seg">${[['built', s ? T('Built-in syllabus', '내장 계획표') : T('Type my own', '직접 입력')], ['topia', T('TOPIA Syllabus page', 'TOPIA 계획표 페이지')]].map(([v, t]) => `<button type="button" data-src="${v}" aria-pressed="${(sm.src || 'built') === v}">${t}</button>`).join('')}</div></div>` + h;
+  if (sm.at === 2) h = (smAutoSubj() ? `<div class="sm-cline"><span><b>${esc(sm.cls.trim() || lvLabel(sm.lv))}</b> · ${T(...SM_SUBJ[sm.subj])}${sm.time ? ' · ' + esc(sm.time) : ''}${sm.room ? ' · ' + T('Room', '교실') + ' ' + esc(sm.room) : ''}</span></div><div class="sm-details">${smDetailsHtml()}</div>` : '') + `<div class="sm-src"><b>${T('Lessons from', '수업 내용')}</b><div class="sm-seg">${[['built', s ? T('Built-in syllabus', '내장 계획표') : T('Type my own', '직접 입력')], ['topia', T('TOPIA Syllabus page', 'TOPIA 계획표 페이지')]].map(([v, t]) => `<button type="button" data-src="${v}" aria-pressed="${(sm.src || 'built') === v}">${t}</button>`).join('')}</div></div>` + h;
   $('#smCard').innerHTML = h; $('#smBelow').innerHTML = below;
   const set = $('#smSet'); set.hidden = !sm.batch.length;
   if (sm.batch.length) set.innerHTML = `<b>${T('Plans in this set:', '이번 묶음의 계획서:')}</b>` + sm.batch.map((x, i) => `<span class="sm-chip"><button type="button" data-setopen="${i}" title="${T('Open to check or change', '열어서 확인하거나 고치기')}">${esc(T(smLabelOf(x), smLabelKo(x)))}</button><button type="button" data-setdel="${i}" aria-label="${T('Remove', '빼기')}">✕</button></span>`).join('') +
@@ -3160,6 +3151,21 @@ function smRender1(){
   $('#smNext').textContent = sm.at === 3 ? (sm.batch.length ? T(sm.batch.length === 1 ? 'Download both' : `Download all ${sm.batch.length + 1}`, `${sm.batch.length + 1}개 모두 다운로드`) : T('Download', '다운로드')) : T('Next', '다음');
   $('#smNext').disabled = !smOk(sm.at);
   $('#smNext').classList.toggle('big', sm.at === 3);
+}
+/* class details (class, names, teachers, date, time, room, students): on the Class step and, open, on the Lesson step */
+function smDetailsHtml(){
+    const mine = state.classes.filter(c => smLevelOf(c.code) === sm.lv), rest = state.classes.filter(c => smLevelOf(c.code) !== sm.lv);
+    const optOf = c => `<option value="${esc(c.code)}" ${c.code === sm.listCls ? 'selected' : ''}>${esc(keyOf(c.code))} · ${(c.names || []).length} ${T((c.names || []).length === 1 ? 'student' : 'students', '명')}</option>`;
+    const opts = state.classes.length ? `<label class="wide">${T('Students', '학생')}<select id="smList"><option value="">${T('None', '선택 안 함')}</option>${mine.map(optOf).join('')}${rest.length ? `<optgroup label="${T('Other levels', '다른 레벨')}">${rest.map(optOf).join('')}</optgroup>` : ''}</select></label>` : '';
+  return `<h3 class="sm-h3">${T('Class details', '반 정보')} · ${esc(sm.cls.trim() || lvLabel(sm.lv))}</h3><p class="sub" title="${T('Anything left blank stays blank on the plan to write by hand.', '비워 둔 칸은 계획서에서도 빈칸으로 남아 손으로 쓸 수 있습니다.')}">${T('All optional.', '모두 선택 사항입니다.')}</p>` +
+      `<div class="sm-form">` + opts + `<label>${T('Class name', '반 이름')}<input id="smCls" value="${esc(sm.cls)}" placeholder="${T('e.g. V3_2', '예: V3_2')}"></label>` +
+      `<label>${T('Your name', '내 이름')}<input id="smTeacher" value="${esc($('#teacher').value)}" placeholder="${T('e.g. Joseph', '예: Joseph')}"></label>` +
+      `<label>${T('Receiving teacher (To)', '받는 교사 (To)')}<input id="smTo" value="${esc(sm.to)}" placeholder="${T('e.g. Eugene', '예: Eugene')}"></label>` +
+      `<label>${T('Other teachers', '다른 담당 교사')}<input id="smOthers" value="${esc(othersFor(smClassKey()))}" placeholder="${T('e.g. G: Avery, INTE: Aubrey', '예: G: Avery, INTE: Aubrey')}" title="${T('Filled in from TOPIA when you copy students. Saved for this class.', '학생을 복사하면 TOPIA에서 채워집니다. 이 반에 저장됩니다.')}"></label>` +
+      `<label>${T('Date (first lesson)', '날짜 (첫 수업)')}<input type="date" id="smDate" value="${esc(sm.date)}"></label>` +
+      `<label>${T('Time', '시간')}<input id="smTime" value="${esc(sm.time)}" placeholder="${T('e.g. 15:50-16:45', '예: 15:50-16:45')}"></label>` +
+      `<label>${T('Room', '교실')}<input id="smRoom" value="${esc(sm.room)}" placeholder="${T('e.g. 402', '예: 402')}"></label>` +
+     `<details class="wide" ${sm.names ? 'open' : ''}><summary style="cursor:pointer;font-weight:700;font-size:14px">${T('Or type the students yourself', '또는 학생 이름 직접 입력')}</summary><textarea id="smNames" rows="4" style="margin-top:6px" placeholder="${T('One per line, e.g. Daniel (권도윤)', '한 줄에 한 명씩, 예: Daniel (권도윤)')}">${esc(sm.names)}</textarea></details></div>`;
 }
 function smWeek(){
   if (sm.week.length) return sm.week;
@@ -3484,7 +3490,7 @@ $('#smPrint').addEventListener('click', () => smDownload([...sm.batch, smSnap()]
 $('#smSet').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.setopen != null) return smOpenSet(+b.dataset.setopen);
-  if (b.dataset.setdel != null) { const k = +b.dataset.setdel, x = sm.batch.splice(k, 1)[0]; offerUndo(T('Plan taken out of the set.', '계획서를 묶음에서 뺐습니다.'), () => { sm.batch.splice(Math.min(k, sm.batch.length), 0, x); smRender(); }); return smRender(); }
+  if (b.dataset.setdel != null) { const k = +b.dataset.setdel, x = sm.batch.splice(k, 1)[0]; offerUndo(['Plan taken out of the set.', '계획서를 묶음에서 뺐습니다.'], () => { sm.batch.splice(Math.min(k, sm.batch.length), 0, x); smRender(); }); return smRender(); }
   if (b.id === 'smSetDl') return smDownload(sm.batch);
 });
 for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e => {
@@ -3494,7 +3500,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   if (b.dataset.subj) { if (sm.subj !== b.dataset.subj) { sm.subj = b.dataset.subj; const nx = sm.next[smKey()]; sm.days = nx && smSyl(sm.lv, sm.subj)?.d[nx] ? [nx] : []; } smSave(); return smGo(2); }
   if (b.dataset.src) { if ((sm.src || 'built') !== b.dataset.src) { sm.src = b.dataset.src; sm.days = []; smSave(); } return smRender(); }
   if (b.dataset.day) { const d = +b.dataset.day; sm.days = sm.days.includes(d) ? sm.days.filter(x => x !== d) : [...sm.days, d]; return smRender(); }
-  if (b.id === 'smClear') { const was = sm.days; sm.days = []; if (was.length) offerUndo(T('Days cleared.', 'Day 선택을 지웠습니다.'), () => { sm.days = was; smRender(); }); return smRender(); }
+  if (b.id === 'smClear') { const was = sm.days; sm.days = []; if (was.length) offerUndo(['Days cleared.', 'Day 선택을 지웠습니다.'], () => { sm.days = was; smRender(); }); return smRender(); }
   if (b.dataset.wd) { const d = +b.dataset.wd, w = smWeek(); sm.week = w.includes(d) ? w.filter(x => x !== d) : [...w, d].sort(); smSave(); return smRender(); }
   if (b.dataset.pl) { sm.planLang = b.dataset.pl; smSave(); return smRender(); }
   if (b.id === 'smSeatBtn') { sm.seatOpen = !sm.seatOpen; return smRender(); }
@@ -3582,13 +3588,16 @@ $('#smCard').addEventListener('toggle', e => { if (e.target.id === 'smEdit') sm.
 
 /* Undo: after something is deleted or cleared, a bar at the bottom offers Undo for a few seconds (Ctrl+Z works too, outside text boxes) */
 let undoFn = null, undoT = 0;
-function offerUndo(msg, fn, ms = 10000){ undoFn = fn; $('#undoMsg').textContent = msg; $('#undoBtn').textContent = T('Undo', '되돌리기'); $('#undoBar').hidden = false; clearTimeout(undoT); undoT = setTimeout(undoClear, ms); }
+/* msg is [English, Korean] so the bar follows the language button while it shows */
+let undoMsg = ['', ''];
+function undoText(){ $('#undoMsg').textContent = T(...undoMsg); $('#undoBtn').textContent = T('Undo', '되돌리기'); }
+function offerUndo(msg, fn, ms = 10000){ undoFn = fn; undoMsg = Array.isArray(msg) ? msg : [msg, msg]; undoText(); $('#undoBar').hidden = false; clearTimeout(undoT); undoT = setTimeout(undoClear, ms); }
 function undoClear(){ undoFn = null; clearTimeout(undoT); $('#undoBar').hidden = true; }
 function undoRun(){ const fn = undoFn; undoClear(); if (fn) fn(); }
 /* a plan card before a box or column is deleted; Undo puts the whole card back as it was */
 function offerFormUndo(list, i, redraw, col){
   const before = structuredClone(list[i]);
-  offerUndo(col ? T('Column deleted.', '칸을 삭제했습니다.') : T('Box deleted.', '칸을 삭제했습니다.'), () => { if (list[i]) { list[i] = before; redraw(); } });
+  offerUndo(col ? ['Column deleted.', '칸을 삭제했습니다.'] : ['Box deleted.', '칸을 삭제했습니다.'], () => { if (list[i]) { list[i] = before; redraw(); } });
 }
 $('#undoBtn').addEventListener('click', undoRun);
 document.addEventListener('keydown', e => {
@@ -3599,7 +3608,7 @@ document.addEventListener('keydown', e => {
 const RESET_UNDO = 'lp.undoReset';
 {
   let r = null; try { r = JSON.parse(sessionStorage.getItem(RESET_UNDO) || 'null'); sessionStorage.removeItem(RESET_UNDO); } catch {}
-  if (r && Date.now() - r.at < 120000) offerUndo(T('Cleared for the next teacher.', '다음 선생님을 위해 지웠습니다.'), () => {
+  if (r && Date.now() - r.at < 120000) offerUndo(['Cleared for the next teacher.', '다음 선생님을 위해 지웠습니다.'], () => {
     try { for (const [k, v] of Object.entries(r.keys)) v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {}
     location.reload();
   }, 30000);
