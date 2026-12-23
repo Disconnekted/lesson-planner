@@ -2753,16 +2753,21 @@ function parseTopia(text){
     if (!e && !ko) continue; if (/^\d+$/.test(e) && !ko) continue;
     const k = get(current); k.names.push(e); k.kor.push(ko);
   }
+  const meLine = tclean((lines.find(l => l.startsWith('#ME ')) || '').slice(4));
   /* other teachers of each class; the one teaching the subject on your own list is you */
   for (const l of lines) {
     const m = l.match(/^#TEACHERS\s+([^\t]+)\t(.*)$/); if (!m) continue;
     const t = tclean(m[1]).match(T_CLASS), k = get(t ? t[1].replace(/\s+/g, '') : tclean(m[1]));
     let list = tclean(m[2]).split(/\s*,\s*/).filter(Boolean);
     const mySubj = topiaSubjKey(k.subject), mine = mySubj && list.find(x => topiaSubjKey(x.split(':')[0]) === mySubj);
-    if (mine) { k.me = mine.replace(/^.*?:\s*/, ''); list = list.filter(x => x !== mine && x.replace(/^.*?:\s*/, '') !== k.me); }
-    k.others = list.map(shortSubjTeacher).join(', ');
+    if (mine) k.me = mine.replace(/^.*?:\s*/, '');
+    const self = meLine || k.me; if (self) list = list.filter(x => x !== mine && x.replace(/^.*?:\s*/, '') !== self);
+    k.others = list.map(shortSubjTeacher).join(', '); k.tchRead = true;
   }
-  out.teachersRead = lines.some(l => l.startsWith('#TEACHERS'));
+  /* TOPIA shows a class's teachers only to its homeroom teacher; others still get the homeroom teacher */
+  for (const k of out.values()) if (!k.tchRead && k.hr && k.hr !== meLine) k.others = `HR: ${k.hr}`;
+  out.me = meLine;
+  out.teachersRead = !!meLine || lines.some(l => l.startsWith('#TEACHERS'));
   for (const k of out.values()) k.weekday = weekday;
   return out;
 }
@@ -2786,7 +2791,7 @@ function topiaImport(text, auto){
   const list = [...merged.values()].map(k => ({ ...k, days: [...new Set([...(topiaDays[k.code] || []), ...((topiaDays[k.code] || []).some(d => pairOf(k.code).includes(d)) ? pairOf(k.code) : [])])].sort(), fromTopia: true })).sort((a, b) => a.code.localeCompare(b.code));
   for (const [code, k] of got) if (k.others) othersSet(keyOf(code), k.others, true);
   /* "Your name": the teacher TOPIA lists for your own subject, filled only while the box is empty */
-  const me = [...new Set([...got.values()].map(k => k.me).filter(Boolean))];
+  const me = got.me ? [got.me] : [...new Set([...got.values()].map(k => k.me).filter(Boolean))];
   if (me.length === 1 && !$('#teacher').value.trim()) { $('#teacher').value = me[0]; save(); }
   topiaOldHelper = !got.teachersRead && list.some(k => k.names.length);
   loadClasses(list);
