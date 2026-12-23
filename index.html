@@ -2292,7 +2292,7 @@ async function driveFetchFor(forms, withAK, cacheOnly){
   for (const f of forms) {
     const s = sylById(f.sylId); if (!s) continue;
     if (matOn('book')) for (const r of parseMat(f.mat)) { const h = bookHit(slotKey(f.sylId, r.book)); if (h && DRIVE_ID.has(h.file)) need.set(h.file, h); }
-    for (const x of dayExtras(f, s)) if ((withAK || !x.ak) && matOn(matKind(x)) && DRIVE_ID.has(x.file)) need.set(x.file, x);
+    for (const x of dayExtras(f, s)) if ((withAK || !x.ak) && matOn(matKind(x))) for (const y of [x, ...(x.units ? x.older : [])]) if (DRIVE_ID.has(y.file)) need.set(y.file, y);
   }
   const list = [...need.keys()].sort((x, y) => DRIVE_ID.get(x).size - DRIVE_ID.get(y).size); if (!list.length) return 0;
   // small files first, 4 at a time; a big book shows how much has come so far
@@ -2498,6 +2498,10 @@ const MT_RE = /(study for|prep(?:aration)?(?:\s+for)?)?\s*(?:monthly\s+test|\bMT
 /* "Unit 3.2" -> '3.2', "Unit 07" -> '7' */
 function unitsIn(text){ return [...String(text).matchAll(/\bUnit\s*0?(\d+(?:\.\d+)?)(?![\d])/gi)].map(m => m[1]); }
 function hasWords(text, w){ return new RegExp(`(^|[^A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s_-]+/g, '[\\s_-]*')}(?![A-Za-z0-9])`, 'i').test(text); }
+/* a file's version mark: “Voca Test_V2”, “Voca List V3”, “Voca Test (v2)”, “Voca Test_ver2_AK” (the course code, e.g. V2A, is not part of the label) */
+const VER_RE = /(?:^|[\s_(\-])(?:v|ver\.?|version)\s*(\d{1,2})\)?(?=$|[\s_)\-])/i;
+const verOf = L => +((L.match(VER_RE) || [])[1] || 1);
+const unver = L => L.replace(VER_RE, '').replace(/[\s_]{2,}/g, '_').replace(/^[\s_]+|[\s_]+$/g, '').trim();
 function dayExtras(f, s){
   const text = [f.lesson, ...f.ic.map(r => r.title), ...f.hw].join(' | ');
   let [lessonPart, vocaPart = ''] = f.lesson.split(/Voca test:/i);
@@ -2507,7 +2511,7 @@ function dayExtras(f, s){
   const lessonUnits = unitsIn([lessonPart, ...f.ic.map(r => r.title)].join(' | ').replace(MT_RE, ' '));
   const vocaUnits = unitsIn(vocaPart), rewrite = /rewrit/i.test(text), out = [];
   for (const x of courseFiles(s)) {
-    const L = x.label;
+    const L = unver(x.label);
     if (x.isBook || AUDIO.test(x.ext) || /^(ppt|pptx|pps|ppsx|key)$/i.test(x.ext) || /sylla|syllabi|errata|class ?log|guideline|교재리스트/i.test(L)) continue;
     const ak = /(^|[_\s])AK$|_AK_|answer\s*key/i.test(L);
     let m, pick = null;
@@ -2523,12 +2527,12 @@ function dayExtras(f, s){
     }
     else if (/rubric|ruburic/i.test(L)) { if (mt.test.size || hasWords(text, L.split('_')[0])) pick = {}; }
     else { const base = L.split('_')[0].trim(); if (base.length > 3 && hasWords(text, base)) pick = {}; }
-    if (pick) out.push({ ...x, ...pick, ak });
+    if (pick) out.push({ ...x, ...pick, ak, base: L.toLowerCase(), ver: verOf(x.label) });
   }
   // a newer version (“Voca Test_V2”, “Voca Test_V2_AK”) replaces the older file of the same name
-  const ver = L => +((L.match(/_V(\d+)(?=_|$)/i) || [])[1] || 1), base = L => L.replace(/_V\d+(?=_|$)/i, '').toLowerCase(), best = new Map();
-  for (const x of out) best.set(base(x.label), Math.max(best.get(base(x.label)) || 0, ver(x.label)));
-  return out.filter(x => ver(x.label) === best.get(base(x.label)));
+  // (older ones are kept as a fallback, in case the newest one lacks the day's unit)
+  const by = new Map(); for (const x of out) { if (!by.has(x.base)) by.set(x.base, []); by.get(x.base).push(x); }
+  return [...by.values()].map(list => { list.sort((a, b) => b.ver - a.ver); return { ...list[0], older: list.slice(1) }; });
 }
 /* join text pieces that touch, so "Unit 1" + "0" reads as "Unit 10" */
 function pageText(items){
@@ -2605,13 +2609,18 @@ async function extraFiles(f, o){
   const s = sylById(f.sylId), out = [];
   if (!s) return out;
   if (o.extra && (!o.kinds || o.kinds('ws'))) for (const n of brainstormPages(f)) { try { const b = await brainstormSheet(f, n); if (b) out.push([`${f.key}_Brainstorm_p${n}_${tagOf(f)}.pdf`, b]); } catch {} }
-  for (const x of dayExtras(f, s)) {
+  const used = new Map(); // the version of each test that was used, so its answer key matches
+  for (const x of dayExtras(f, s).sort((a, b) => a.ak - b.ak)) {
     if (x.ak ? !o.ak : !o.extra) continue;
     if (o.kinds && !o.kinds(matKind(x))) continue;
     if (DRIVE_ID.has(x.file)) continue; // listed in Drive but not downloaded
     if (!x.units) { out.push([x.name, x.file]); continue; }
-    if (x.ext !== 'pdf') continue;
-    try { const b = await unitPagesPdf(x.file, x.units, x.list); if (b) out.push([x.name.replace(/\.pdf$/i, ` (Unit ${[...new Set(x.units)].join(', ')}${x.list ? ' Word List ' + x.list : ''}).pdf`), b]); } catch {}
+    const same = used.get(x.base.replace(/_ak$/, '')), tries = [x, ...(x.older || [])].sort((a, b) => (b.ver === same) - (a.ver === same));
+    for (const y of tries) {
+      if (y.ext !== 'pdf' || DRIVE_ID.has(y.file)) continue;
+      let b = null; try { b = await unitPagesPdf(y.file, x.units, x.list); } catch {}
+      if (b) { if (!x.ak) used.set(x.base, y.ver); out.push([y.name.replace(/\.pdf$/i, ` (Unit ${[...new Set(x.units)].join(', ')}${x.list ? ' Word List ' + x.list : ''}).pdf`), b]); break; }
+    }
   }
   return out;
 }
