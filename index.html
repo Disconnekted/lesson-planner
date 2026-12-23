@@ -1105,7 +1105,7 @@ function hwCheck(prev, row){
 }
 /* one H/W column per homework task (up to 3); the other columns give up a little room.
    cols.hwl is the list as edited on the card (a deleted column is gone from it); an empty list means no homework column at all */
-const HW_MAX = 3;
+const HW_MAX = 5; /* more than 3 homework columns: the last two columns give up a little width */
 const hwEdit = f => Array.isArray(f.cols?.hwl) ? f.cols.hwl : String(f.cols?.hw || '').split(/\s+\/\s+/).map(x => x.trim()).filter(Boolean).slice(0, HW_MAX);
 const hwList = f => hwEdit(f).map(x => String(x).trim()).filter(Boolean).slice(0, HW_MAX);
 const hwNone = f => Array.isArray(f.cols?.hwl) && !f.cols.hwl.length;
@@ -1130,18 +1130,18 @@ function scoreLayout(f){
 /* widths in twips; the score table is 7004 wide so the plan side of the page can be wider */
 const SCORE_W = 7004, PLAN_W = 8300, COL_GAP = 400;
 function scoreWidths(n, none){
-  const w = none ? [568, 2363, 1748, 1458, 1502] : n < 2 ? [568, 1843, 1228, 1040, 1458, 1502] : [568, 1560, 900, ...Array(n).fill(Math.floor((7639 - 568 - 1560 - 900 - 1100 - 950) / n)), 1100, 950];
+  const w = none ? [568, 2363, 1748, 1458, 1502] : n < 2 ? [568, 1843, 1228, 1040, 1458, 1502] : n > 3 ? [568, 1560, 900, ...Array(n).fill(Math.floor((7639 - 568 - 1560 - 900 - 900 - 750) / n)), 900, 750] : [568, 1560, 900, ...Array(n).fill(Math.floor((7639 - 568 - 1560 - 900 - 1100 - 950) / n)), 1100, 950];
   const sum = w.reduce((a, b) => a + b, 0), out = w.map(x => Math.floor(x * SCORE_W / sum));
   out[1] += SCORE_W - out.reduce((a, b) => a + b, 0);
   return out;
 }
 function lessonCols(row, prev){
   const hw = hwCheck(prev, row);
-  if (!row) return { hw, c3: 'Participation', c4: 'Word Test' };
+  if (!row) return { hw, c3: 'Homework Completion', c4: 'Word Test' };
   const acts = [...new Set((row.inClass || []).filter(i => !/voca(bulary)?\s*test/i.test(i.title + ' ' + i.note)).map(i => shortLabel(i.title)).filter(Boolean))];
   const test = acts.find(a => /test/i.test(a));
-  const c3 = acts.find(a => a !== test) || 'Participation';
-  const c4 = row.vocaTest ? 'Word Test' : test ? 'Test score' : acts.find(a => a !== c3 && a !== test) || (c3 === 'Participation' ? 'Class work' : 'Participation');
+  const c3 = acts.find(a => a !== test) || 'Homework Completion';
+  const c4 = row.vocaTest ? 'Word Test' : test ? 'Test score' : acts.find(a => a !== c3 && a !== test) || (c3 === 'Homework Completion' ? 'Class work' : 'Homework Completion');
   return { hw, c3, c4 };
 }
 function pl(n, one, many){ return `${n} ${n === 1 ? one : many || one + 's'}`; }
@@ -1282,9 +1282,6 @@ async function formImageDraw(f){
   const X = 43, LW = 634, HL = 317, FW = 103, ICW = LW - FW + 1;
   const head = (y, h, label, x = X, w = LW) => at(x, y, w, h, '<b style="font-size:11px">' + lb(label) + '</b>', `background:#d9d9d9;text-align:center;padding-top:${Math.max(3, Math.round(h / 2 - 8))}px`);
   at(X, 80, HL, 53, L('Class', v.cls)); at(X + HL - 1, 80, LW - HL + 1, 53, L('Date', v.date) + '<br>' + L('Time', v.time));
-  at(X, 132, HL, 50, L('Classroom', v.room)); at(X + HL - 1, 132, LW - HL + 1, 50, L('Subject', v.subject));
-  head(181, 30, 'Teachers');
-  at(X, 210, HL, 46, L('From', v.from)); at(X + HL - 1, 210, LW - HL + 1, 46, L('To', f.to || ''));
   /* previous homework above the plan, today's homework below it; every box grows to fit its text and, if the column would run off the page, the text gets a little smaller.
      A box deleted on the card is left off, and the boxes that are left share its room */
   const nIc = v.ic.length, showP = !isOff(f, 'phw'), showH = !isOff(f, 'hw'), showL = !isOff(f, 'lesson');
@@ -1294,13 +1291,17 @@ async function formImageDraw(f){
   meas.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;font-family:' + host.style.fontFamily;
   document.body.appendChild(meas);
   const need = (w, html, pad) => { meas.innerHTML = `<div style="box-sizing:border-box;width:${w}px;padding:${pad};border:1px solid #000">${html}</div>`; return Math.ceil(meas.firstChild.getBoundingClientRect().height) + 3; };
-  let lesH = 0;
-  /* other teachers of the class, under From / To */
-  let othH = 0;
-  if (v.others != null) { othH = Math.max(30, (() => { try { return need(LW, L('Other teachers', v.others), '6px 8px'); } catch { return 30; } })()); at(X, 255, LW, othH, L('Other teachers', v.others)); }
-  const yL = 255 + (othH ? othH - 1 : 0);
-  if (showL) { lesH = Math.max(32, (() => { try { return need(LW, L('Lesson', v.lesson), '6px 8px'); } catch { return 32; } })()); at(X, yL, LW, lesH, L('Lesson', v.lesson)); }
-  const HH = 26, y1 = yL + (showL ? lesH - 1 : 0);
+  /* the lesson goes in the Subject box and the other teachers, smaller, under the From name: both boxes grow to fit */
+  const SW = LW - HL + 1, sub = t => `<div style="font-size:11px;line-height:1.25;margin-top:3px">${t}</div>`;
+  const subjHtml = L('Subject', v.subject) + (showL && v.lesson ? sub(`<b>${lb('Lesson')}:</b> ${esc(v.lesson)}`) : '');
+  const fromHtml = L('From', v.from) + (v.others != null ? sub(`<b>${lb('Other teachers')}:</b> ${esc(v.others)}`) : '');
+  const fit = (w, html, min) => { try { return Math.max(min, need(w, html, '6px 8px')); } catch { return min; } };
+  const h2 = fit(SW, subjHtml, 50);
+  at(X, 132, HL, h2, L('Classroom', v.room)); at(X + HL - 1, 132, SW, h2, subjHtml);
+  const yT = 132 + h2 - 1; head(yT, 30, 'Teachers');
+  const h3 = Math.max(fit(HL, fromHtml, 46), fit(SW, L('To', f.to || ''), 46));
+  at(X, yT + 29, HL, h3, fromHtml); at(X + HL - 1, yT + 29, SW, h3, L('To', f.to || ''));
+  const HH = 26, y1 = yT + 29 + h3 - 1;
   const boxes = [...(showP ? [{ k: 'phw', def: 80 }] : []), ...[...Array(nIc)].map((_, j) => ({ k: 'ic', j, def: 250 / nIc })), ...(showH ? [{ k: 'hw', def: 116 }] : [])];
   const start = y1 + (showP ? HH - 1 : 0) + (nIc ? 34 : 0) + (showH ? HH - 1 : 0), target = 820 - start, room = 895 - start;
   const defSum = boxes.reduce((a, b) => a + b.def, 0) || 1;
@@ -1333,7 +1334,7 @@ async function formImageDraw(f){
   if (showH) { head(y, HH, 'Today’s homework'); y += HH - 1; at(X, y, LW, Math.round(hOf('hw')), hwHtml(v.hw, hwFont), 'padding:5px 8px'); }
   // right: names
   const hws = hwList(f), none = hwNone(f), cl = f.cols || {};
-  const heads = ['', 'Name', 'Attendance', ...(none ? [] : hws.length > 1 ? hws.map(h => `<span style="font-size:10px;line-height:1.1;display:block">${esc(h)}</span><span style="font-size:10px">(<b>O,△,X</b>)</span>`) : hws.length ? hws.map(h => `${lb('H/W<br>(<b>O,△,X</b>)').replace('<br>', ' ')}<br><span style="font-size:9px;line-height:1.05;display:block">${esc(h)}</span>`) : [lb('H/W<br>(<b>O,△,X</b>)')]), lb('Participation'), lb('Word Test')];
+  const heads = ['', 'Name', 'Attendance', ...(none ? [] : hws.length > 1 ? hws.map(h => `<span style="font-size:${hws.length > 3 ? 9 : 10}px;line-height:1.1;display:block">${esc(h)}</span><span style="font-size:${hws.length > 3 ? 9 : 10}px">(<b>O,△,X</b>)</span>`) : hws.length ? hws.map(h => `${lb('H/W<br>(<b>O,△,X</b>)').replace('<br>', ' ')}<br><span style="font-size:9px;line-height:1.05;display:block">${esc(h)}</span>`) : [lb('H/W<br>(<b>O,△,X</b>)')]), lb('Homework Completion'), lb('Word Test')];
   const n3 = heads.length - 2;
   if (cl.c3) heads[n3] = esc(cl.c3); if (cl.c4) heads[n3 + 1] = esc(cl.c4);
   const { widths: sw, keep } = scoreLayout(f), cx = [X + LW + 31];
@@ -1564,8 +1565,14 @@ async function buildDocx(f){
   };
   const rowAt = (x, key) => { const k = x.indexOf(key); return k < 0 ? null : [x.lastIndexOf('<w:tr ', k), x.indexOf('</w:tr>', k) + 7]; };
   const dropRow = key => { const r = rowAt(xml, key); if (r) xml = xml.slice(0, r[0]) + xml.slice(r[1]); };
-  { const r = rowAt(xml, '{{LESSON}}'); const off = isOff(f, 'others'), oth = v.OTHERS = off ? '' : (othersOf(f) || ''); if (r && !off) xml = xml.slice(0, r[0]) + xml.slice(r[0], r[1]).replace(/ w14:(paraId|textId)="[^"]*"/g, '').replace('>Lesson: </w:t>', '>Other teachers: </w:t>').replace('{{LESSON}}', '{{OTHERS}}') + xml.slice(r[0]); }
-  if (isOff(f, 'lesson')) dropRow('{{LESSON}}');
+  /* the lesson sits in the Subject box and the other teachers, smaller, under the From name (no rows of their own) */
+  {
+    const run = (label, key) => `<w:r><w:rPr><w:b/><w:sz w:val="13"/><w:szCs w:val="13"/></w:rPr><w:br/><w:t xml:space="preserve">${label}: </w:t></w:r><w:r><w:rPr><w:sz w:val="13"/><w:szCs w:val="13"/></w:rPr><w:t xml:space="preserve">{{${key}}}</w:t></w:r>`;
+    dropRow('{{LESSON}}');
+    v.OTHERS = isOff(f, 'others') ? '' : (othersOf(f) || '');
+    if (!isOff(f, 'others')) xml = xml.replace(/(\{\{FROM\}\}<\/w:t><\/w:r>)/, `$1${run('Other teachers', 'OTHERS')}`);
+    if (!isOff(f, 'lesson') && v.LESSON) xml = xml.replace(/(\{\{SUBJECT\}\}<\/w:t><\/w:r>)/, `$1${run('Lesson', 'LESSON')}`);
+  }
   if (!f.ic.length) {
     /* every In Class box deleted: no In Class section at all */
     for (let n = 1; n <= 3; n++) dropRow(`{{IC${n}T}}`);
@@ -1634,7 +1641,7 @@ async function buildDocx(f){
     });
     xml = xml.slice(0, ts) + tbl + xml.slice(te);
   }
-  if (cols.c3) xml = xml.replace('>Part</w:t>', `>${xesc(cols.c3)}</w:t>`).replace('>icipation</w:t>', '></w:t>');
+  xml = xml.replace('>Part</w:t>', `>${xesc(cols.c3 || 'Homework Completion')}</w:t>`).replace('>icipation</w:t>', '></w:t>');
   if (cols.c4) xml = xml.replace('>Word Test</w:t>', `>${xesc(cols.c4)}</w:t>`);
   /* the empty line Word needs after the last table is made tiny, so a full score table never pushes a blank second page */
   { const e = xml.lastIndexOf('</w:tbl>') + 8, pe = xml.indexOf('</w:p>', e);
@@ -1668,8 +1675,8 @@ async function offer(filename, data){
   catch (err) { $('#dlMsg').textContent = err?.code === 'declined' ? 'Download cancelled.' : err?.code === 'rate_limited' ? 'Another save is still open. Finish it, then try again.' : `Could not save: ${err?.message || err?.code || err}`; }
 }
 /* Korean lesson plans: form labels from a fixed list, the syllabus text translated by Claude once and remembered on this device */
-const KO_FORM = { 'Other teachers': '다른 담당 교사', 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Today’s homework': '오늘 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
-const KO_DOCX = [['Previous lesson’s homework', '지난 수업 숙제'], ['Today’s homework', '오늘 숙제'], ['    Extra Class Request', '    추가 수업 요청서'], ['Class: ', '반: '], ['Date: ', '날짜: '], ['Time: ', '시간: '], ['Classroom:', '강의실:'], ['Subject:', '과목:'], ['Teachers', '담당 교사'], ['From: ', '보내는 교사: '], ['To: {{TO}}', '받는 교사: {{TO}}'], ['Lesson: ', '수업 내용: '], ['In Class', '수업 활동'], ['Finished', '완료'], ['Homework', '숙제'], ['Name', '이름'], ['Attendance', '출석'], ['H/W', '숙제'], ['Part', '참여도'], ['icipation', ''], ['Word Test', '단어 시험']];
+const KO_FORM = { 'Homework Completion': '숙제 완료', 'Other teachers': '다른 담당 교사', 'Class': '반', 'Date': '날짜', 'Time': '시간', 'Classroom': '강의실', 'Subject': '과목', 'Teachers': '담당 교사', 'From': '보내는 교사', 'To': '받는 교사', 'Lesson': '수업 내용', 'In Class': '수업 활동', 'Finished': '완료', 'Homework': '숙제', 'Previous lesson’s homework': '지난 수업 숙제', 'Today’s homework': '오늘 숙제', 'Name': '이름', 'Attendance': '출석', 'Participation': '참여도', 'Word Test': '단어 시험', 'H/W<br>(<b>O,△,X</b>)': '숙제<br>(<b>O,△,X</b>)' };
+const KO_DOCX = [['Previous lesson’s homework', '지난 수업 숙제'], ['Today’s homework', '오늘 숙제'], ['    Extra Class Request', '    추가 수업 요청서'], ['Class: ', '반: '], ['Date: ', '날짜: '], ['Time: ', '시간: '], ['Classroom:', '강의실:'], ['Subject:', '과목:'], ['Teachers', '담당 교사'], ['From: ', '보내는 교사: '], ['To: {{TO}}', '받는 교사: {{TO}}'], ['Lesson: ', '수업 내용: '], ['Other teachers: ', '다른 담당 교사: '], ['In Class', '수업 활동'], ['Finished', '완료'], ['Homework', '숙제'], ['Name', '이름'], ['Attendance', '출석'], ['H/W', '숙제'], ['Part', '참여도'], ['icipation', ''], ['Word Test', '단어 시험']];
 function koLabels(xml){ for (const [en, ko] of KO_DOCX) xml = xml.split(`>${en}</w:t>`).join(`>${ko}</w:t>`); return xml; }
 const TR_STORE = 'lpb.ko.v1';
 const TR_PROMPT = 'Translate each string in this JSON array from a lesson plan into natural, concise Korean for teachers at a Korean English academy. Keep book names (Student Book, Workbook, Practice Note), passage and unit titles, debate resolutions, English vocabulary words, page and unit numbers exactly as written in English; translate the rest (instructions, activities, homework). Reply with ONLY a JSON array of Korean strings, same length and order.\n\n';
@@ -3222,7 +3229,7 @@ function smBuild(){
   if (!s) {
     const ic = sm.own.ic.map(t => ({ title: t.trim(), note: '' }));
     const hw = sm.own.hw.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 5);
-    sm.forms = [{ ...base, date: smDates(1)[0] || null, day: '', lesson: sm.own.lesson.trim(), ic, hw, sylName: '', hasRow: null, sylId: '', mat: '', cols: { hw: '', c3: 'Participation', c4: 'Word Test' }, own: true }];
+    sm.forms = [{ ...base, date: smDates(1)[0] || null, day: '', lesson: sm.own.lesson.trim(), ic, hw, sylName: '', hasRow: null, sylId: '', mat: '', cols: { hw: '', c3: 'Homework Completion', c4: 'Word Test' }, own: true }];
     return;
   }
   const syl = smSylEntry(s), list = [...sm.days].sort((a, b) => a - b), dates = smDates(list.length);
@@ -3274,7 +3281,7 @@ function smBuildTopia(base, list, dates){
     const phw = (prev?.homework || []).map(x => short(x.text)).slice(0, 5);
     return { ...base, date: d || dates[i] || null, day: n, lesson: `${sm.tsyl.subj ? sm.tsyl.subj + ' ' : ''}Lesson ${n}${r.voca ? '  ·  Voca test: ' + r.voca : ''}`,
       ic: ic.slice(0, IC_MAX), hw: r.homework.map(x => short(x.text)).slice(0, 5), phw, sylName: 'TOPIA syllabus', hasRow: !!ss[n], sylId: '', mat: '',
-      cols: { hw: phw.slice(0, 3).map(h => h.split(/\s+-\s+/)[0].replace(/^Complete\s+/i, '').replace(/^\w/, c => c.toUpperCase())).map(h => h.replace(/^Pages?\s+(\d)/i, 'p.$1').split(/\s+/).slice(0, 2).join(' ').replace(/:$/, '')).map(h => h.length > 18 ? h.slice(0, 17) + '…' : h).join(' / '), c3: 'Participation', c4: 'Word Test' } };
+      cols: { hw: phw.slice(0, 3).map(h => h.split(/\s+-\s+/)[0].replace(/^Complete\s+/i, '').replace(/^\w/, c => c.toUpperCase())).map(h => h.replace(/^Pages?\s+(\d)/i, 'p.$1').split(/\s+/).slice(0, 2).join(' ').replace(/:$/, '')).map(h => h.length > 18 ? h.slice(0, 17) + '…' : h).join(' / '), c3: 'Homework Completion', c4: 'Word Test' } };
   });
 }
 function smTakeSyllabus(txt){
