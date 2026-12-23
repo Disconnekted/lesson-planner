@@ -1241,7 +1241,7 @@ async function formPdf(f){
   await libsReady;
   const pdf = new jspdf.jsPDF({ unit: 'pt', format: 'a4', orientation: 'l' }); pdfCredit(pdf);
   pdf.addImage(await formImage(f), 'JPEG', 0, 0, 842, 595);
-  if (!isOff(f, 'seat')) { pdf.addPage('a4', 'l'); pdf.addImage(await seatImage(f), 'JPEG', 0, 0, 842, 595); }
+  if (!seatOff(f)) { pdf.addPage('a4', 'l'); pdf.addImage(await seatImage(f), 'JPEG', 0, 0, 842, 595); }
   return pdf.output('blob');
 }
 /* each plan picture is drawn once and reused by the preview, the PDF and printing */
@@ -1415,7 +1415,7 @@ async function seatImageDraw(f){
 }
 /* the seating chart page goes right after its plan, so printing double-sided puts it on the back */
 async function addSeatPage(out, f){
-  if (isOff(f, 'seat')) return;
+  if (seatOff(f)) return;
   const img = await out.embedJpg(dataUrlBytes(await seatImage(f))); out.addPage([842, 595]).drawImage(img, { x: 0, y: 0, width: 842, height: 595 });
 }
 /* on the card: other teachers and the seating chart */
@@ -1423,10 +1423,22 @@ function extraCardHtml(f, dis, example, tr){
   if (example) return ''; /* the example card is drawn before these helpers exist */
   const del = k => example ? '' : `<button type="button" class="small icdel" data-offdel="${k}" aria-label="${tr('Delete this box', '이 칸 삭제')}" title="${tr('Delete this box', '이 칸 삭제')}">✕</button>`;
   const oth = isOff(f, 'others') ? '' : `<div class="lblrow"><span class="lbl">${tr('Other teachers', '다른 담당 교사')}</span>${del('others')}</div><input ${dis} data-k="others" value="${esc(othersOf(f))}" placeholder="${tr('e.g. G: Avery, INTE: Aubrey', '예: G: Avery, INTE: Aubrey')}" title="${tr('Saved for this class. Separate teachers with commas.', '이 반에 저장됩니다. 쉼표로 나누세요.')}">`;
-  if (example || isOff(f, 'seat')) return oth;
+  /* simple mode has its own Seating chart panel on the last step */
+  if (example || isOff(f, 'seat') || document.body.classList.contains('simple')) return oth;
+  return oth + `<div class="lblrow"><span class="lbl">${tr('Seating chart (back of the page)', '자리 배치도 (뒷면)')}</span>${del('seat')}</div>` + seatEditorHtml(f, tr);
+}
+/* off for one plan (deleted on its card), or for all of them (the Print a seating chart box) */
+function seatOff(f){ return isOff(f, 'seat') || (document.body.classList.contains('simple') && sm.seatOn === false); }
+/* last step: the seating chart has its own box and button */
+function smSeatHtml(){
+  const on = sm.seatOn !== false, f = sm.forms[0];
+  return `<div class="wide"><label class="sm-check" title="${T('Print double-sided and it lands on the back of each plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}"><input type="checkbox" id="smSeats" ${on ? 'checked' : ''}> ${T('Print a seating chart on the back of each plan', '계획서 뒷면에 자리 배치도 인쇄')}</label>` +
+    (on && f ? `<div class="bar" style="margin-top:6px"><button type="button" class="small" id="smSeatBtn" aria-expanded="${!!sm.seatOpen}">${sm.seatOpen ? T('Hide seating chart', '자리 배치도 닫기') : T('Change seating chart', '자리 배치도 바꾸기')}</button><span class="hint">${esc(f.key)}</span></div>` +
+      (sm.seatOpen ? `<div id="smSeatPanel" style="margin-top:8px;max-width:560px"><div class="seatpanel" data-i="0">${seatEditorHtml(f)}</div></div>` : '') : '') + '</div>';
+}
+function seatEditorHtml(f, tr = T){
   const g = seatOf(f).grid, sc = Math.max(1, ...g.map(r => r.length));
-  return oth + `<div class="lblrow"><span class="lbl">${tr('Seating chart (back of the page)', '자리 배치도 (뒷면)')}</span>${del('seat')}</div>
-    <div class="hint" style="margin:0 0 4px" title="${tr('Print double-sided to get it on the back of the plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}">${tr('Drag a student to another seat, or click two seats to swap them. The top row is the front.', '학생을 다른 자리로 끌어 놓거나, 두 자리를 차례로 눌러 바꾸세요. 맨 윗줄이 앞쪽입니다.')}</div>
+  return `<div class="hint" style="margin:0 0 4px" title="${tr('Print double-sided to get it on the back of the plan.', '양면으로 인쇄하면 계획서 뒷면에 나옵니다.')}">${tr('Drag a student to another seat, or click two seats to swap them. The top row is the front.', '학생을 다른 자리로 끌어 놓거나, 두 자리를 차례로 눌러 바꾸세요. 맨 윗줄이 앞쪽입니다.')}</div>
     <div class="seatgrid" data-seatkey="${esc(f.key)}" style="display:grid;grid-template-columns:repeat(${sc},minmax(0,1fr));gap:3px;touch-action:none">${g.map((r, ri) => Array.from({ length: sc }, (_, c) => `<button type="button" class="seat${seatSel && seatSel.key === f.key && seatSel.r === ri && seatSel.c === c ? ' sel' : ''}${r[c] ? '' : ' empty'}" data-seat="${ri},${c}" aria-label="${tr(`Row ${ri + 1}, seat ${c + 1}`, `${ri + 1}줄 ${c + 1}번 자리`)}${r[c] ? ': ' + esc(r[c]) : ''}">${esc(r[c] || '')}</button>`).join('')).join('')}</div>
     <div class="bar" style="margin-top:4px;gap:4px;flex-wrap:wrap"><button type="button" class="small" data-seatop="row+">${tr('+ Row', '+ 줄')}</button><button type="button" class="small" data-seatop="row-">${tr('– Row', '– 줄')}</button><button type="button" class="small" data-seatop="col+">${tr('+ Column', '+ 칸')}</button><button type="button" class="small" data-seatop="col-">${tr('– Column', '– 칸')}</button><button type="button" class="small" data-seatop="reset" title="${tr('Seat the students again in list order', '명단 순서대로 다시 앉히기')}">${tr('Start again', '처음부터')}</button></div>`;
 }
@@ -1470,7 +1482,7 @@ document.addEventListener('pointermove', e => {
 }, { capture: true, passive: false });
 document.addEventListener('pointerup', e => {
   const d = seatDrag; seatDrag = null; if (!d) return;
-  const card = d.el.closest('.card[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
+  const card = d.el.closest('.card[data-i], .seatpanel[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
   const redraw = cardRedraw(card);
   if (d.moved) {
     d.ghost.remove(); d.el.classList.remove('dragging'); document.querySelectorAll('.seat.over').forEach(x => x.classList.remove('over'));
@@ -1482,17 +1494,17 @@ document.addEventListener('pointerup', e => {
 document.addEventListener('click', e => {
   const el = e.target.closest?.('.seat[data-seat]'); if (!el) return;
   e.stopPropagation(); if (Date.now() - seatDropAt < 400) return;
-  const card = el.closest('.card[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
+  const card = el.closest('.card[data-i], .seatpanel[data-i]'), f = card && cardList(card)[+card.dataset.i]; if (!f) return;
   const here = { key: f.key, ...seatAt(el) }, redraw = cardRedraw(card);
   if (!seatSel || seatSel.key !== f.key) { if (!el.textContent.trim()) return; seatSel = here; return redraw(); }
   if (seatSel.r === here.r && seatSel.c === here.c) { seatSel = null; return redraw(); }
   const a = seatSel; seatSel = null; seatSwap(f, a, here, redraw);
 }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && seatSel) { seatSel = null; smRender(); renderForms(); } });
-const cardList = card => card.closest('#smCards') ? sm.forms : state.forms;
-const cardRedraw = card => card.closest('#smCards') ? () => { sm.editOpen = true; smRender(); } : () => renderForms();
+const cardList = card => card.closest('#smCards, #smSeatPanel') ? sm.forms : state.forms;
+const cardRedraw = card => card.closest('#smSeatPanel') ? () => { sm.seatOpen = true; smRender(); } : card.closest('#smCards') ? () => { sm.editOpen = true; smRender(); } : () => renderForms();
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-seatop]'), card = b?.closest('.card[data-i]'); if (!card) return;
+  const b = e.target.closest('[data-seatop]'), card = b?.closest('.card[data-i], .seatpanel[data-i]'); if (!card) return;
   const f = cardList(card)[+card.dataset.i]; if (!f) return;
   e.stopPropagation(); const redraw = cardRedraw(card); seatClick(b, f, redraw); redraw();
 }, true);
@@ -1505,7 +1517,7 @@ document.addEventListener('input', e => {
 }, true);
 /* Word: the seating chart as a second page (a new one-column section after the two-column plan) */
 function seatDocx(xml, f){
-  if (isOff(f, 'seat')) return xml;
+  if (seatOff(f)) return xml;
   const sEnd = xml.lastIndexOf('<w:sectPr'), sect = xml.slice(sEnd, xml.indexOf('</w:sectPr>', sEnd) + 11);
   const pS = xml.lastIndexOf('<w:p ', sEnd) > xml.lastIndexOf('<w:p>', sEnd) ? xml.lastIndexOf('<w:p ', sEnd) : xml.lastIndexOf('<w:p>', sEnd);
   const last = xml.slice(pS, sEnd);
@@ -3006,8 +3018,8 @@ const WD_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 const SM_STORE = 'lpb.simple.v1';
 const sm = { sem: 'A', semSet: false, to: '', at: 0, lv: '', subj: '', days: [], own: { lesson: '', ic: ['', '', ''], hw: '' }, cls: '', date: '', week: [], time: '', room: '', names: '', listCls: '', planLang: 'en', fmt: 'docx', books: false, next: {}, forms: [], batch: [] };
-try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); sm.semSet = !!v.semSet; if (v.semSet && v.sem) sm.sem = v.sem; for (const k of ['to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'next', 'listCls', 'week', 'src', 'tsyl']) if (v[k] != null) sm[k] = v[k]; } catch {}
-function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, semSet: sm.semSet, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl })); } catch {} }
+try { const v = JSON.parse(localStorage.getItem(SM_STORE) || '{}'); sm.semSet = !!v.semSet; if (v.semSet && v.sem) sm.sem = v.sem; for (const k of ['to', 'lv', 'subj', 'cls', 'time', 'room', 'planLang', 'fmt', 'books', 'seatOn', 'next', 'listCls', 'week', 'src', 'tsyl']) if (v[k] != null) sm[k] = v[k]; } catch {}
+function smSave(){ try { localStorage.setItem(SM_STORE, JSON.stringify({ sem: sm.sem, semSet: sm.semSet, to: sm.to, lv: sm.lv, subj: sm.subj, cls: sm.cls, time: sm.time, room: sm.room, planLang: sm.planLang, fmt: sm.fmt, books: sm.books, seatOn: sm.seatOn, next: sm.next, listCls: sm.listCls, week: sm.week, src: sm.src, tsyl: sm.tsyl })); } catch {} }
 /* plans set aside with "Add another class": a snapshot of each finished plan, so a day of classes downloads together */
 const SM_PLAN = ['sem', 'lv', 'subj', 'days', 'own', 'cls', 'date', 'week', 'time', 'room', 'names', 'listCls', 'to', 'src', 'tsyl'];
 const smSnap = () => ({ ...JSON.parse(JSON.stringify(Object.fromEntries(SM_PLAN.map(k => [k, sm[k]])))), forms: sm.forms });
@@ -3112,7 +3124,7 @@ function smRender1(){
     h = `<h2>${T('Check and download', '확인 및 다운로드')}</h2><p class="sub">${esc(T(smLabelOf(sm), smLabelKo(sm)))} · ${T(`${sm.forms.length} lesson plan${sm.forms.length === 1 ? '' : 's'} ready.`, `수업 계획서 ${sm.forms.length}개가 준비됐습니다.`)}</p>` +
       `<div class="sm-opts"><div><b>${T('Plan language', '계획서 언어')}</b><div class="sm-seg">${[['en', 'English'], ['ko', '한국어'], ['koall', T('All Korean', '모두 한국어')]].map(([v, t]) => `<button type="button" data-pl="${v}" aria-pressed="${sm.planLang === v}">${t}</button>`).join('')}</div>${sm.planLang === 'ko' ? `<div class="hint" style="margin-top:4px">${T('Book and activity names stay in English, as printed in the books.', '교재와 활동 이름은 책에 쓰인 대로 영어로 둡니다.')}</div>` : sm.planLang === 'koall' ? `<div class="hint" style="margin-top:4px">${T('Everything in Korean, including book and activity names. Student names stay as they are.', '교재·활동 이름까지 모두 한국어로 씁니다. 학생 이름은 그대로 둡니다.')}</div>` : ''}</div>` +
       `<div><b>${T('File type', '파일 형식')}</b><div class="sm-seg">${fmts.map(([v, en, ko]) => `<button type="button" data-fmt="${v}" aria-pressed="${sm.fmt === v}">${T(en, ko)}</button>`).join('')}</div></div>` +
-      (s ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + '</div>' +
+      (s ? `<div class="wide"><label class="sm-check"><input type="checkbox" id="smBooks" ${sm.books ? 'checked' : ''}> ${T('Add the book pages and tests for each day', '날짜별 교재 페이지와 시험지 함께 넣기')}</label>${sm.books ? `<div class="bar" style="margin-top:6px">${driveButton()}<button type="button" class="small" id="smFolder">${courseFolderLabel(sm.sem)}</button>${COURSE_SRC.waiting ? `<button type="button" class="small" id="smFolderNew">${T('Choose another folder', '다른 폴더 선택')}</button>` : ''}${matFileButton()}<span class="hint" id="smBookMsg">${smBookText()}</span></div>` : ''}</div>` : '') + smSeatHtml() + '</div>' +
       `<div class="sm-preview">${sm.forms.map((f, i) => `<div class="sm-plan has-th"><div class="th"><button type="button" class="sm-thumb" data-zoom="${i}" title="${T('Click to see it bigger', '크게 보기')}"><img id="smTh${i}" alt="${T('Preview of the plan', '계획서 미리보기')}"></button></div><div><b>${esc(isOff(f, 'lesson') ? f.cls || f.key : f.lesson)}</b>${f.date ? ` · ${esc(T(folderName(f.date), `${f.date.getMonth() + 1}월 ${f.date.getDate()}일 (${WD_KO[f.date.getDay()]})`))}` : ''}</div><div class="hint">${esc(f.ic.map(r => r.title).filter(t => t && !/^Homework check-out$/.test(t)).join(' · '))}</div><div class="hint">${T('Homework', '숙제')}: ${esc((isOff(f, 'hw') ? [] : f.hw).join(' · ') || '–')}</div></div>`).join('')}` +
       `<details id="smEdit" ${sm.editOpen ? 'open' : ''}><summary>${T('Change something on a plan', '계획서 내용 고치기')}</summary><div class="cards" id="smCards" style="margin-top:10px">${sm.forms.map((f, i) => cardHtml(f, i)).join('')}</div></details></div>`;
   }
@@ -3461,6 +3473,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('click', e =>
   if (b.id === 'smClear') { const was = sm.days; sm.days = []; if (was.length) offerUndo(T('Days cleared.', 'Day 선택을 지웠습니다.'), () => { sm.days = was; smRender(); }); return smRender(); }
   if (b.dataset.wd) { const d = +b.dataset.wd, w = smWeek(); sm.week = w.includes(d) ? w.filter(x => x !== d) : [...w, d].sort(); smSave(); return smRender(); }
   if (b.dataset.pl) { sm.planLang = b.dataset.pl; smSave(); return smRender(); }
+  if (b.id === 'smSeatBtn') { sm.seatOpen = !sm.seatOpen; return smRender(); }
   if (b.dataset.fmt) { sm.fmt = b.dataset.fmt; smSave(); return smRender(); }
   if (b.id === 'smFolder') return courseFolderPick();
   if (b.id === 'smFolderNew') return courseFolderPick(true);
@@ -3538,6 +3551,7 @@ for (const box of ['#smCard', '#smBelow']) $(box).addEventListener('change', e =
   if (t.id === 'smDate') { sm.date = t.value; sm.week = []; smRender(); }
   else if (t.id === 'smList') {
     smPickClass(t.value); smRender();
+  } else if (t.id === 'smSeats') { sm.seatOn = t.checked; smSave(); smRender();
   } else if (t.id === 'smBooks') { sm.books = t.checked; smSave(); smRender(); if (sm.books) smBooks(); }
 });
 $('#smCard').addEventListener('toggle', e => { if (e.target.id === 'smEdit') sm.editOpen = e.target.open; }, true);
