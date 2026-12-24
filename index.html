@@ -2646,9 +2646,9 @@ async function wtList(){
     return (WT.items = items);
   } catch (err) { if (c) return (WT.items = c.items); throw err; }
 }
-/* "[V2] Word Max 2 (Orderly)(답지).pdf" -> { lv: 'V2', book: 'Word Max 2', order: 'o', ak: true, ext: 'pdf' } (Word and PDF files only) */
+/* "[V2] Word Max 2 (Orderly)(답지).pdf" -> { lv: 'V2', book: 'Word Max 2', order: 'o', ak: true, ext: 'pdf' } (Word, PDF and .hwp files) */
 function wtParse(name){
-  const m = String(name).match(/^\s*(?:\[(E\d|V\d|O\d|L\d|LK)\]\s*|(E\d|V\d|O\d|L\d|LK)_)(.+?)\.(docx|pdf)$/i); if (!m) return null;
+  const m = String(name).match(/^\s*(?:\[(E\d|V\d|O\d|L\d|LK)\]\s*|(E\d|V\d|O\d|L\d|LK)_)(.+?)\.(docx|pdf|hwp)$/i); if (!m) return null;
   const rest = m[3], order = /orderly/i.test(rest) ? 'o' : /random/i.test(rest) ? 'r' : ''; if (!order) return null;
   const book = rest.replace(/[\s_]*\(?\s*(orderly|randomly)\s*\)?/ig, ' ').replace(/\(?\s*(답지|답안지)\s*\)?/g, ' ').replace(/\(\s*\)/g, ' ').replace(/[\s_]+/g, ' ').trim();
   return { lv: (m[1] || m[2]).toUpperCase(), book, key: book.toLowerCase(), order, ak: /답지|답안지/.test(rest), ext: m[4].toLowerCase() };
@@ -2662,7 +2662,8 @@ function wtBooks(lv){
 /* the test (a Word file if there is one) and its answer key (a PDF if there is one) */
 function wtPick(lv, key, order){
   const all = (WT.items || []).map(it => ({ it, p: wtParse(it.name) })).filter(x => x.p && x.p.lv === lv && x.p.key === key && x.p.order === order);
-  const best = (ak, first) => (all.find(x => x.p.ak === ak && x.p.ext === first) || all.find(x => x.p.ak === ak))?.it || null;
+  const rank = (x, first) => x.p.ext === first ? 0 : x.p.ext === 'hwp' ? 2 : 1; // .hwp only when there is nothing else
+  const best = (ak, first) => all.filter(x => x.p.ak === ak).sort((a, b) => rank(a, first) - rank(b, first))[0]?.it || null;
   return { test: best(false, 'docx'), ak: best(true, 'pdf') };
 }
 const wtLevel = f => (String(f?.sylId || '').match(/_(E\d|V\d|O\d|L\d|LK)_gr$/) || [])[1] || '';
@@ -2695,6 +2696,112 @@ async function wtPdfDay(file, day){
   const src = await PDFLib.PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true }), out = libCredit(await PDFLib.PDFDocument.create());
   for (const pg of await out.copyPages(src, idx)) out.addPage(pg);
   return out.save();
+}
+/* ---------- .hwp (HWP 5) word tests: read the text in the browser ---------- */
+/* an OLE compound file: its streams by path ("BodyText/Section0") */
+function cfbStreams(buf){
+  const u = new Uint8Array(buf), dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+  if (dv.getUint32(0, true) !== 0xE011CFD0) throw new Error('Not an HWP 5 file');
+  const ss = 1 << dv.getUint16(30, true), mss = 1 << dv.getUint16(32, true), cut = dv.getUint32(56, true);
+  const sec = n => (n + 1) * ss, ENDC = 0xFFFFFFFE;
+  const difat = []; for (let i = 0; i < 109; i++) difat.push(dv.getUint32(76 + i * 4, true));
+  for (let n = dv.getUint32(68, true), k = dv.getUint32(72, true); k-- > 0 && n < ENDC;) { for (let i = 0; i < ss / 4 - 1; i++) difat.push(dv.getUint32(sec(n) + i * 4, true)); n = dv.getUint32(sec(n) + ss - 4, true); }
+  const fat = []; for (const s of difat) { if (s >= ENDC) continue; for (let i = 0; i < ss / 4; i++) fat.push(dv.getUint32(sec(s) + i * 4, true)); }
+  const chain = (start, tbl) => { const out = []; for (let n = start, g = 0; n < ENDC && g < 1e6; n = tbl[n], g++) out.push(n); return out; };
+  const read = (start, size) => { const out = new Uint8Array(size); let o = 0; for (const n of chain(start, fat)) { const p = sec(n), m = Math.min(ss, size - o); if (m <= 0) break; out.set(u.subarray(p, p + m), o); o += m; } return out; };
+  const dirBytes = (() => { const c = chain(dv.getUint32(48, true), fat), out = new Uint8Array(c.length * ss); c.forEach((n, i) => out.set(u.subarray(sec(n), sec(n) + ss), i * ss)); return out; })();
+  const dd = new DataView(dirBytes.buffer), ents = [];
+  for (let o = 0; o + 128 <= dirBytes.length; o += 128) {
+    const nl = dd.getUint16(o + 64, true); let name = ''; for (let i = 0; i < nl / 2 - 1; i++) name += String.fromCharCode(dd.getUint16(o + i * 2, true));
+    ents.push({ name, type: dirBytes[o + 66], l: dd.getUint32(o + 68, true), r: dd.getUint32(o + 72, true), c: dd.getUint32(o + 76, true), start: dd.getUint32(o + 116, true), size: dd.getUint32(o + 120, true) });
+  }
+  const root = ents[0], mini = read(root.start, root.size), minifat = [];
+  for (const n of chain(dv.getUint32(60, true), fat)) for (let i = 0; i < ss / 4; i++) minifat.push(dv.getUint32(sec(n) + i * 4, true));
+  const readMini = (start, size) => { const out = new Uint8Array(size); let o = 0; for (const n of chain(start, minifat)) { const m = Math.min(mss, size - o); if (m <= 0) break; out.set(mini.subarray(n * mss, n * mss + m), o); o += m; } return out; };
+  const streams = new Map();
+  const walk = (id, path) => { if (id >= 0xFFFFFFFA || !ents[id]) return; const e = ents[id]; walk(e.l, path); walk(e.r, path);
+    const p = path + e.name; if (e.type === 2) streams.set(p, () => e.size < cut ? readMini(e.start, e.size) : read(e.start, e.size)); else if (e.type === 1) walk(e.c, p + '/'); };
+  walk(root.c, '');
+  return streams;
+}
+/* raw deflate: the browser's own when it has one, otherwise through JSZip (a zip entry of one deflated file) */
+async function inflateRaw(bytes){
+  if (typeof DecompressionStream === 'function') {
+    /* read chunk by chunk: some files have bytes after the end of the data, which makes the stream fail at the very end */
+    const parts = []; let n = 0;
+    try { const rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; } } catch {}
+    if (n) { const out = new Uint8Array(n); let o = 0; for (const x of parts) { out.set(x, o); o += x.length; } return out; }
+  }
+  const name = 'x', n = bytes.length, lh = new Uint8Array(30 + name.length), cd = new Uint8Array(46 + name.length), end = new Uint8Array(22);
+  const L = new DataView(lh.buffer), C = new DataView(cd.buffer), E = new DataView(end.buffer);
+  L.setUint32(0, 0x04034b50, true); L.setUint16(4, 20, true); L.setUint16(8, 8, true); L.setUint32(18, n, true); L.setUint32(22, n * 40, true); L.setUint16(26, 1, true); lh[30] = 120;
+  C.setUint32(0, 0x02014b50, true); C.setUint16(4, 20, true); C.setUint16(6, 20, true); C.setUint16(10, 8, true); C.setUint32(20, n, true); C.setUint32(24, n * 40, true); C.setUint16(28, 1, true); cd[46] = 120;
+  E.setUint32(0, 0x06054b50, true); E.setUint16(8, 1, true); E.setUint16(10, 1, true); E.setUint32(12, cd.length, true); E.setUint32(16, lh.length + n, true);
+  const zip = await JSZip.loadAsync(new Blob([lh, bytes, cd, end]), { checkCRC32: false });
+  /* the real size isn't known, so JSZip complains at the end: keep what came before that */
+  return new Promise((res, rej) => { const parts = []; let n = 0; const done = () => { if (!n) return rej(new Error('Could not read the .hwp file')); const out = new Uint8Array(n); let o = 0; for (const x of parts) { out.set(x, o); o += x.length; } res(out); };
+    zip.file('x').internalStream('uint8array').on('data', d => { parts.push(d); n += d.length; }).on('error', done).on('end', done).resume(); });
+}
+/* every paragraph's text, in order (empty paragraphs too, so empty table cells keep their place) */
+async function hwpParagraphs(buf){
+  const st = cfbStreams(buf), head = st.get('FileHeader')?.(); if (!head) throw new Error('Not an HWP 5 file');
+  const packed = head[36] & 1, out = [];
+  const secs = [...st.keys()].filter(k => /^BodyText\/Section\d+$/.test(k)).sort((a, b) => +a.slice(16) - +b.slice(16));
+  for (const k of secs) {
+    let d = st.get(k)(); if (packed) d = await inflateRaw(d);
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    for (let i = 0; i + 4 <= d.length;) {
+      const h = dv.getUint32(i, true), tag = h & 0x3ff; let sz = h >>> 20; i += 4;
+      if (sz === 0xfff) { sz = dv.getUint32(i, true); i += 4; }
+      if (tag === 66) out.push('');
+      else if (tag === 67 && out.length) {
+        let s = '';
+        for (let j = 0; j + 1 < sz; j += 2) {
+          const c = dv.getUint16(i + j, true);
+          if (c >= 32) s += String.fromCharCode(c);
+          else if (c === 9) { s += ' '; j += 14; }
+          else if (c === 0 || c === 10 || c === 13 || (c >= 24 && c <= 31)) { if (c === 10 || c === 30 || c === 31) s += ' '; }
+          else j += 14; // an 8-character control (table, picture, field…)
+        }
+        out[out.length - 1] = s.replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ').trim();
+      }
+      i += sz;
+    }
+  }
+  return out;
+}
+/* one day of an .hwp word test: { title, day, count, words: { 1: 'art', ... } } */
+async function hwpDay(buf, day){
+  const ps = await hwpParagraphs(buf), re = /^(?:day|lesson)\s*0?(\d{1,2})$/i;
+  const at = ps.findIndex(p => +(p.match(re) || [])[1] === day); if (at < 0) return null;
+  let end = ps.findIndex((p, i) => i > at && re.test(p)); if (end < 0) end = ps.length;
+  let title = ''; for (let i = at - 1; i >= Math.max(0, at - 12); i--) if (/[A-Za-z가-힣]{3}/.test(ps[i]) && !/^(date|class|teacher|student|score|parent)$/i.test(ps[i]) && !re.test(ps[i])) { title = ps[i]; break; }
+  const words = {}; let count = 0, stop = end;
+  for (let i = at + 1; i < end; i++) { if (/write the correct/i.test(ps[i])) { stop = i; break; } }
+  for (let i = at + 1; i < stop; i++) {
+    const p = ps[i];
+    if (!count && /^\d{1,2}$/.test(p) && i < at + 8 && /teacher|parent|score/i.test(ps.slice(at, i).join(' '))) { count = +p; continue; }
+    if (/^\d{1,2}$/.test(p) && i + 1 < stop) { const w = ps[i + 1]; if (!/^\d{1,2}$/.test(w)) { words[+p] = w; i++; } else words[+p] = ''; }
+  }
+  const nums = Object.keys(words).map(Number), used = nums.filter(n => words[n]);
+  if (!used.length) return null;
+  return { title, day, count: count || Math.max(...used), words };
+}
+/* an E2 .hwp test day, redrawn in the same style as the Word tests */
+function hwpTestHtml(d, lv){
+  const n = Math.max(1, d.count), half = Math.ceil(n / 2), dd = String(d.day).padStart(2, '0'), pink = '#e8418a';
+  const cell = 'border-bottom:1px solid #9a9a9a;height:46px;padding:0 6px;font-size:10pt';
+  const col = from => `<table style="border-collapse:collapse;table-layout:fixed;width:100%"><colgroup><col style="width:28px"/><col/><col style="width:46%"/></colgroup>` +
+    `<tr><td colspan="3" style="border-bottom:2px solid ${pink};padding:0 0 3px;font-size:9pt;font-weight:bold">Day ${dd} <span style="color:${pink};font-size:7pt">오늘의 단어</span></td></tr>` +
+    Array.from({ length: Math.max(0, Math.min(half, n - from + 1)) }, (_, k) => { const i = from + k, w = d.words[i] || ''; return `<tr><td style="${cell};color:#777;font-size:8pt">${i}</td><td style="${cell}">${esc(w)}</td><td style="${cell};border-left:1px dashed #9a9a9a"></td></tr>`; }).join('') + '</table>';
+  const box = (t, fill) => `<td style="border:1px solid #808080;padding:0 6px;height:26px;font-size:9pt;font-weight:bold;${fill ? 'background:#f4f4f4;' : ''}">${t}</td>`;
+  return `<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid ${pink};padding-bottom:8px">` +
+    `<div><div style="font-size:9pt"><b>[${esc(lv)}]</b> <span style="color:#555">${esc(d.title)}</span> <span style="color:#999">· 단어 시험</span></div><div style="font-size:22pt;font-weight:bold;line-height:1.2">Day ${dd}</div></div>` +
+    `<table style="border-collapse:collapse;table-layout:fixed;width:360px"><colgroup><col style="width:70px"/><col/><col style="width:70px"/><col/></colgroup><tr>${box('Date', 1)}${box('')}${box('Class', 1)}${box('')}</tr><tr>${box('Teacher', 1)}${box('')}${box('Student', 1)}${box('')}</tr></table></div>` +
+    `<div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 18px"><div style="font-size:10pt">영어는 <b>우리말 뜻</b>을, 우리말은 <b>영어 단어</b>를 쓰세요.</div>` +
+    `<table style="border-collapse:collapse;width:360px;text-align:center"><tr>${['Score', 'Parent', 'Teacher'].map(t => `<td style="border:1px solid #808080;background:#f4f4f4;font-size:8.5pt;font-weight:bold;height:20px">${t}</td>`).join('')}</tr><tr><td style="border:1px solid #808080;height:24px;font-size:9pt;color:#777;text-align:right;padding-right:8px">/ ${n}</td><td style="border:1px solid #808080"></td><td style="border:1px solid #808080"></td></tr></table></div>` +
+    `<div style="display:flex;gap:26px"><div style="flex:1">${col(1)}</div><div style="flex:1">${col(half + 1)}</div></div>` +
+    `<div style="margin-top:22px;border:1px solid #e9a3c3;height:220px"><div style="background:#fdeef5;border-bottom:1px solid #e9a3c3;padding:4px 8px;font-size:8.5pt"><b>Write the incorrect word three times.</b> <span style="color:#999">틀린 단어를 세 번씩 써 보세요.</span></div></div>`;
 }
 /* a Word test has one section per Day: keep only that Day's section */
 async function wtDocxDay(file, day){
@@ -2757,11 +2864,15 @@ async function wtDocxPdf(docXml){
     return h + '</table>';
   };
   const blocks = el => [...el.children].map(c => c.namespaceURI !== W ? '' : c.localName === 'p' ? para(c) : c.localName === 'tbl' ? table(c) : '').join('');
-  const w = Math.round(px(PW)), hgt = Math.round(px(PH));
+  return htmlPagePdf(blocks(body), PW, PH, `${px(at(mar, 'top') || 1440)}px ${px(at(mar, 'right') || 1440)}px 0 ${px(at(mar, 'left') || 1440)}px`, `${px(240)}px`);
+}
+/* one page of HTML as a PDF page (PW, PH in twips; A4 = 11906 x 16838) */
+async function htmlPagePdf(html, PW, PH, pad, lh = 'normal'){
+  const w = Math.round(PW / 15), hgt = Math.round(PH / 15);
   const host = document.createElement('div');
   host.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-  host.style.cssText = `position:relative;width:${w}px;height:${hgt}px;box-sizing:border-box;padding:${px(at(mar, 'top') || 1440)}px ${px(at(mar, 'right') || 1440)}px 0 ${px(at(mar, 'left') || 1440)}px;background:#fff;color:#000;font:10pt Arial,"Malgun Gothic","Noto Sans KR","Apple SD Gothic Neo",sans-serif;line-height:${px(240)}px;overflow:hidden`;
-  host.innerHTML = blocks(body);
+  host.style.cssText = `position:relative;width:${w}px;height:${hgt}px;box-sizing:border-box;padding:${pad};background:#fff;color:#000;font:10pt Arial,"Malgun Gothic","Noto Sans KR","Apple SD Gothic Neo",sans-serif;line-height:${lh};overflow:hidden`;
+  host.innerHTML = html;
   let url;
   try {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}" viewBox="0 0 ${w} ${hgt}"><foreignObject x="0" y="0" width="${w}" height="${hgt}">${new XMLSerializer().serializeToString(host)}</foreignObject></svg>`;
@@ -2786,6 +2897,7 @@ async function wtOut(f, o){
     const file = it && WT.got.get(it.id); if (!file) return;
     const base = it.name.replace(/\.[^.]+$/, '') + ` Day ${dd}`;
     if (/\.pdf$/i.test(it.name)) { const b = await wtPdfDay(file, w.day); if (b) out.push([`${base}.pdf`, b]); return; }
+    if (/\.hwp$/i.test(it.name)) { const d = await hwpDay(await file.arrayBuffer(), w.day); if (d) out.push([`${base}.pdf`, await htmlPagePdf(hwpTestHtml(d, w.lv), 11906, 16838, '41px 48px 0 48px')]); return; }
     const d = await wtDocxDay(file, w.day); if (!d) return;
     if (wantDocx) out.push([`${base}.docx`, d.docx]);
     if (wantPdf) { try { out.push([`${base}.pdf`, await wtDocxPdf(d.xml)]); } catch (err) { console.warn('word test picture', err); if (!wantDocx) out.push([`${base}.docx`, d.docx]); } }
@@ -2801,7 +2913,8 @@ function wtHtml(){
   const pick = bk ? wtPick(lv, bk, order) : {};
   const msg = !WT.items ? T('Click “Get files from Google Drive” to see the word tests.', '단어 시험지를 보려면 “구글 드라이브에서 가져오기”를 누르세요.')
     : !books.length ? T(`No word tests for ${lvLabel(lv)} in the Voca Test folder.`, `Voca Test 폴더에 ${lvLabel(lv)} 단어 시험지가 없습니다.`)
-    : !pick.test ? T(`No ${order === 'o' ? 'Orderly' : 'Randomly'} test for this book. Try the other one.`, `이 교재는 ${order === 'o' ? 'Orderly' : 'Randomly'} 시험지가 없습니다. 다른 쪽을 고르세요.`) : '';
+    : !pick.test ? T(`No ${order === 'o' ? 'Orderly' : 'Randomly'} test for this book. Try the other one.`, `이 교재는 ${order === 'o' ? 'Orderly' : 'Randomly'} 시험지가 없습니다. 다른 쪽을 고르세요.`)
+    : /\.hwp$/i.test(pick.test.name) ? T('Redrawn from the .hwp file, so it looks a little different. No answer key.', '.hwp 파일에서 다시 그려서 모양이 조금 다릅니다. 정답지는 없습니다.') : '';
   const days = `<option value="0">${T('None', '없음')}</option>` + Array.from({ length: WT_DAYS }, (_, i) => `<option value="${i + 1}">Day ${String(i + 1).padStart(2, '0')}</option>`).join('');
   return `<div class="sm-wt"><b>${T('Word test', '단어 시험지')}</b>` +
     `<div class="sm-seg">${[['o', 'Orderly'], ['r', 'Randomly']].map(([v, t]) => `<button type="button" data-wto="${v}" aria-pressed="${order === v}">${t}</button>`).join('')}</div>` +
