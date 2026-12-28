@@ -1,6 +1,24 @@
 <!doctype html><html lang="en"><head><meta charset=utf-8><title>Lesson Planner</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="manifest" href="manifest.webmanifest">
+<script>
+/* Which app manifest to link. Until 28 Dec 2026 the Lesson Planner and the Name Tag Generator both had app id "./",
+   which Chrome reads as the whole site, so Chrome took the Lesson Planner for a new version of an installed Name Tag
+   Generator app and moved that app here. The Lesson Planner now has its own id. A window of such a moved app
+   (an installed app opened here without ?app=lp, on a device that has used Name Tags) links the Name Tag Generator's
+   own details instead, so Chrome moves the app back by itself; the page shows a short note (window.lpHandback). */
+(function(){
+  var back = false;
+  try {
+    var own = /[?&]app=lp\b/.test(location.search) || sessionStorage.getItem('lp.ownApp') === '1';
+    if (own) sessionStorage.setItem('lp.ownApp', '1');
+    var app = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || matchMedia('(display-mode: minimal-ui)').matches;
+    back = app && !own && navigator.standalone !== true && !!localStorage.getItem('nameTagGenerator.v1') && !/lesson-plan-builder/.test(document.referrer);
+  } catch (e) {}
+  window.lpHandback = back;
+  var l = document.createElement('link'); l.rel = 'manifest'; l.href = back ? 'name-tags-app.webmanifest' : 'manifest.webmanifest';
+  document.head.appendChild(l);
+})();
+</script>
 <meta name="theme-color" content="#8a2a17">
 <link rel="icon" href="lesson-planner-192.png">
 <link rel="apple-touch-icon" href="lesson-planner-180.png">
@@ -4186,6 +4204,15 @@ try { if (!localStorage.getItem('lpb.toured')) setTimeout(tourStart, 500); } cat
     help.innerHTML = T('On iPad or iPhone: in Safari, tap the <b>Share</b> button (the square with an arrow), then <b>Add to Home Screen</b>, then <b>Add</b>. Lesson Planner then opens from its own icon.',
       'iPad 또는 iPhone: Safari에서 <b>공유</b> 버튼(화살표가 있는 네모)을 누르고 <b>홈 화면에 추가</b>, <b>추가</b>를 누르세요. 그러면 레슨 플래너 아이콘으로 열립니다.');
   }
+  /* this window is a Name Tag Generator app that Chrome had moved here (see the note at the top of the page) */
+  const back = window.lpHandback ? document.createElement('div') : null;
+  if (back) { back.id = 'ntBack'; back.className = 'hint'; back.style.cssText = help.style.cssText; btn.closest('div').after(back); }
+  const backUi = () => { if (!back) return;
+    back.innerHTML = T('This window is your <b>Name Tag Generator</b> app. It goes back to name tags by itself the next time you open it (Chrome can take up to a day). ',
+      '이 창은 <b>이름표 만들기</b> 앱입니다. 다음에 열면 저절로 이름표로 돌아갑니다(Chrome이 하루 정도 걸릴 수 있어요). ') +
+      '<a href="/Name-tag-generator-/" style="font-weight:700;color:#8a2a17">' + T('Open Name Tags now', '지금 이름표 열기') + '</a>' +
+      '<br><span style="font-size:13px">' + T('To keep Lesson Planner as its own app, open it in Chrome and click Install app.', '레슨 플래너를 따로 앱으로 쓰려면 Chrome에서 열고 앱 설치를 누르세요.') + '</span>'; };
+  const installUi0 = installUi; installUi = function(){ installUi0(); backUi(); };
   window.installUi = installUi; installUi();
   const show = () => { btn.hidden = standalone() || !(deferred || ios); };
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; show(); });
