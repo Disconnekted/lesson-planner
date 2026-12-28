@@ -1,9 +1,9 @@
 {
- "id": "./",
+ "id": "/lesson-planner/",
  "name": "Lesson Planner",
  "short_name": "Lesson Planner",
  "description": "Fill in Extra Class Request lesson plans from a class, a subject and a syllabus day. By Joseph McLaren.",
- "start_url": "./",
+ "start_url": "./?app=lp",
  "scope": "./",
  "display": "standalone",
  "background_color": "#f6f7f9",
